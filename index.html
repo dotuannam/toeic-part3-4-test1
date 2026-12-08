@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TOEIC Part 3 &amp; Part 4 Mini Test — Test 1 (32–100)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Student Name Modal -->
+  <div id="nameModal" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-badge">TOEIC LISTENING • PART 3 &amp; PART 4</div>
+      <h1>Chào mừng bạn đến với bài kiểm tra</h1>
+      <p class="modal-subtitle">
+        Bài thi gồm <strong>69 câu hỏi</strong>: Part 3 (Câu 32–70) và Part 4 (Câu 71–100). Vui lòng nhập họ và tên của bạn trước khi bắt đầu làm bài.
+      </p>
+      <form id="nameForm" class="modal-form">
+        <label for="studentNameInput">Họ và tên học viên <span class="required">*</span></label>
+        <input id="studentNameInput" type="text" placeholder="Ví dụ: Nguyễn Văn A" autocomplete="name" required />
+        <p id="nameError" class="error-text hidden">Vui lòng nhập họ và tên hợp lệ (tối thiểu 2 ký tự).</p>
+        <button type="submit" class="btn btn-primary btn-full">Bắt đầu làm bài</button>
+      </form>
+      <div class="modal-footer">
+        <button id="modalAdminBtn" type="button" class="modal-admin-link">Dành cho Giáo viên / Quản trị (Admin) &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-title">TOEIC Part 3 &amp; Part 4 • Test 1</div>
+        <div class="brand-sub">Questions 32–100 (69 câu)</div>
+      </div>
+      <div class="header-right">
+        <div id="studentBadge" class="student-badge hidden">
+          <span class="student-label">Học viên:</span>
+          <strong id="studentNameDisplay"></strong>
+        </div>
+        <nav class="tabs" role="tablist">
+          <button id="tabTestBtn" class="tab-btn active" role="tab">Làm bài</button>
+          <button id="tabAdminBtn" class="tab-btn" role="tab">Admin</button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: TEST -->
+    <section id="testTab" class="tab-panel">
+      <div class="progress-bar-card">
+        <div class="part-filter">
+          <button type="button" class="part-filter-btn active" data-filter="all">Tất cả (69 câu)</button>
+          <button type="button" class="part-filter-btn" data-filter="part3">Part 3 (32–70)</button>
+          <button type="button" class="part-filter-btn" data-filter="part4">Part 4 (71–100)</button>
+        </div>
+        <div class="progress-info">
+          <span>Tiến độ: <strong id="answeredCount">0</strong> / <strong>69</strong> câu đã chọn</span>
+          <span id="cloudStatusBadge" class="status-pill">Sẵn sàng</span>
+        </div>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <div id="questionNavPills" class="question-pills"></div>
+      </div>
+
+      <div id="resultBanner" class="result-banner hidden">
+        <div class="result-score-box">
+          <div class="result-label">KẾT QUẢ BÀI LÀM</div>
+          <div class="result-score">
+            <span id="finalScore">0</span> / <span id="finalTotal">69</span>
+            <span class="result-unit">câu đúng</span>
+          </div>
+          <div id="finalPercent" class="result-percent">0%</div>
+        </div>
+        <div class="result-meta">
+          <p><strong>Học viên:</strong> <span id="resultStudentName"></span></p>
+          <div class="sub-scores">
+            <span class="sub-score-chip">Part 3: <span id="scorePart3">0</span> / 39</span>
+            <span class="sub-score-chip">Part 4: <span id="scorePart4">0</span> / 30</span>
+          </div>
+          <p><strong>Trạng thái lưu:</strong> <span id="saveStatusText"></span></p>
+          <p class="muted-note">Kéo xuống để xem đáp án: câu đúng tô xanh, câu sai tô đỏ kèm đáp án đúng.</p>
+          <div class="result-actions">
+            <button id="retakeBtn" class="btn btn-secondary">Làm lượt mới</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="partsContainer"></div>
+
+      <div id="submitBar" class="submit-bar">
+        <div class="submit-summary">Đã chọn <strong id="answeredCountBottom">0</strong> / 69 câu</div>
+        <button id="submitTestBtn" class="btn btn-primary btn-lg">Nộp bài</button>
+      </div>
+    </section>
+
+    <!-- TAB 2: ADMIN -->
+    <section id="adminTab" class="tab-panel hidden">
+      <div id="adminLockCard" class="admin-lock-card">
+        <h2>Khu vực Quản trị (Admin)</h2>
+        <p>Nhập mã passcode để xác thực với máy chủ và xem danh sách điểm của học viên.</p>
+        <form id="adminPasscodeForm" class="passcode-form">
+          <input id="adminPasscodeInput" type="password" inputmode="numeric" placeholder="Nhập passcode..." autocomplete="off" required />
+          <button id="adminUnlockBtn" type="submit" class="btn btn-primary">Mở khóa</button>
+        </form>
+        <p id="passcodeError" class="error-text hidden">Passcode không đúng. Vui lòng thử lại.</p>
+      </div>
+
+      <div id="adminDashboard" class="admin-dashboard hidden">
+        <div class="admin-header-row">
+          <div>
+            <h2>Bảng điểm học viên</h2>
+            <p class="muted">
+              TOEIC Part 3 &amp; Part 4 — Test 1 (tổng 69 câu) • Tab Sheet: <code id="targetSheetLabel"></code>
+            </p>
+            <p id="adminSyncStatus" class="sync-status-line">Đang kiểm tra kết nối Cloud...</p>
+          </div>
+          <div class="admin-actions">
+            <button id="refreshResultsBtn" class="btn btn-secondary">Làm mới</button>
+            <button id="exportCsvBtn" class="btn btn-primary">Xuất CSV</button>
+            <button id="lockAdminBtn" class="btn btn-outline">Khóa Admin</button>
+          </div>
+        </div>
+
+        <div id="v1UpgradeBanner" class="warning-banner hidden">
+          <strong>Lưu ý Apps Script:</strong> Google Sheet hiện đang chạy Apps Script v1 (ghi chung vào tab <code>Results</code>; trang này đã tự lọc riêng các bài 69 câu). Để tự động phân luồng sang đúng tab <code>650_Mini test Part 3-4_Test 1_69Qs</code>, hãy cập nhật tệp <code>google-apps-script/Code.gs</code> lên Apps Script.
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card"><div class="stat-label">Tổng lượt nộp</div><div id="statTotalCount" class="stat-value">0</div></div>
+          <div class="stat-card"><div class="stat-label">Điểm trung bình</div><div id="statAvgScore" class="stat-value">0 / 69</div></div>
+          <div class="stat-card"><div class="stat-label">Điểm cao nhất</div><div id="statMaxScore" class="stat-value">0 / 69</div></div>
+        </div>
+
+        <div class="toolbar">
+          <input id="adminSearchInput" type="search" placeholder="Tìm theo họ tên học viên..." />
+          <button id="clearLocalBtn" class="btn btn-danger-outline">Xóa dữ liệu cục bộ</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="results-table">
+            <thead>
+              <tr>
+                <th>#</th><th>Họ và tên</th><th>Điểm</th><th>Tỉ lệ</th><th>Thời gian nộp</th><th>Nguồn</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTableBody">
+              <tr><td colspan="6" class="empty-cell">Chưa có dữ liệu bài làm.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
