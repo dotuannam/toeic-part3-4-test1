@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TOEIC Part 3 &amp; Part 4 Mini Test — Test 1 (32–100)</title>
+  <title>ETS 2026 TOEIC Part 3 &amp; Part 4 (Test 1 – Test 6)</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- Student Name Modal -->
   <div id="nameModal" class="modal-overlay">
     <div class="modal-card">
-      <div class="modal-badge">TOEIC LISTENING • PART 3 &amp; PART 4</div>
-      <h1>Chào mừng bạn đến với bài kiểm tra</h1>
+      <div class="modal-badge">ETS 2026 • TOEIC LISTENING PART 3 &amp; PART 4</div>
+      <h1>Chào mừng bạn đến với bài luyện tập</h1>
       <p class="modal-subtitle">
-        Bài thi gồm <strong>69 câu hỏi</strong>: Part 3 (Câu 32–70) và Part 4 (Câu 71–100). Vui lòng nhập họ và tên của bạn trước khi bắt đầu làm bài.
+        Hệ thống gồm <strong>6 đề thi (Test 1 – Test 6)</strong>, mỗi đề chia rõ <strong>Part 3 (Câu 32–70 • 39 câu)</strong> và <strong>Part 4 (Câu 71–100 • 30 câu)</strong>. Bạn có thể chọn nộp riêng từng Part hoặc nộp cả Test.
       </p>
       <form id="nameForm" class="modal-form">
         <label for="studentNameInput">Họ và tên học viên <span class="required">*</span></label>
@@ -30,13 +30,14 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-title">TOEIC Part 3 &amp; Part 4 • Test 1</div>
-        <div class="brand-sub">Questions 32–100 (69 câu)</div>
+        <div class="brand-title">ETS 2026 TOEIC Part 3 &amp; Part 4</div>
+        <div class="brand-sub">Bộ 6 đề thực chiến (Test 1 – Test 6 • 69 câu/đề)</div>
       </div>
       <div class="header-right">
         <div id="studentBadge" class="student-badge hidden">
           <span class="student-label">Học viên:</span>
           <strong id="studentNameDisplay"></strong>
+          <button id="changeStudentBtn" type="button" class="change-student-btn" title="Đổi học viên khác">Đổi tên</button>
         </div>
         <nav class="tabs" role="tablist">
           <button id="tabTestBtn" class="tab-btn active" role="tab">Làm bài</button>
@@ -49,15 +50,39 @@
   <main class="container">
     <!-- TAB 1: TEST -->
     <section id="testTab" class="tab-panel">
-      <div class="progress-bar-card">
-        <div class="part-filter">
-          <button type="button" class="part-filter-btn active" data-filter="all">Tất cả (69 câu)</button>
-          <button type="button" class="part-filter-btn" data-filter="part3">Part 3 (32–70)</button>
-          <button type="button" class="part-filter-btn" data-filter="part4">Part 4 (71–100)</button>
+      <!-- Sequential Test Selector (Test 1 -> Test 6) -->
+      <div class="test-selector-card">
+        <div class="test-selector-header">
+          <div>
+            <span class="selector-title">Chọn đề làm bài:</span>
+            <span id="lockHintText" class="selector-hint">Các đề có biểu tượng 🔒 sẽ mở lần lượt khi giảng viên mở khóa.</span>
+          </div>
+          <button id="refreshUnlockStudentBtn" type="button" class="btn-link" title="Kiểm tra đề mới mở khóa">
+            ↻ Cập nhật trạng thái đề
+          </button>
         </div>
-        <div class="progress-info">
-          <span>Tiến độ: <strong id="answeredCount">0</strong> / <strong>69</strong> câu đã chọn</span>
+        <div id="testSelectorBar" class="test-selector-bar"></div>
+        <p id="lockedToast" class="locked-toast hidden"></p>
+      </div>
+
+      <!-- Part Filter & Progress Tracker -->
+      <div class="progress-bar-card">
+        <div class="part-filter-row">
+          <div class="part-filter">
+            <button type="button" class="part-filter-btn active" data-filter="all">Tất cả (69 câu)</button>
+            <button type="button" class="part-filter-btn" data-filter="part3">Part 3 (32–70 • 39 câu)</button>
+            <button type="button" class="part-filter-btn" data-filter="part4">Part 4 (71–100 • 30 câu)</button>
+          </div>
           <span id="cloudStatusBadge" class="status-pill">Sẵn sàng</span>
+        </div>
+
+        <div class="progress-info">
+          <span>
+            <strong id="activeTestBadge" class="active-test-tag">Test 1</strong>
+            • Đã chọn: <strong id="answeredCount">0</strong> / <strong>69</strong> câu
+            (<span class="part-count-inline">Part 3: <strong id="answeredP3Count">0</strong>/39</span> •
+             <span class="part-count-inline">Part 4: <strong id="answeredP4Count">0</strong>/30</span>)
+          </span>
         </div>
         <div class="progress-track">
           <div id="progressFill" class="progress-fill" style="width: 0%"></div>
@@ -65,9 +90,10 @@
         <div id="questionNavPills" class="question-pills"></div>
       </div>
 
+      <!-- Result Banner (shown whenever Part 3, Part 4, or Full Test has been submitted) -->
       <div id="resultBanner" class="result-banner hidden">
         <div class="result-score-box">
-          <div class="result-label">KẾT QUẢ BÀI LÀM</div>
+          <div id="resultBannerTitle" class="result-label">KẾT QUẢ BÀI LÀM</div>
           <div class="result-score">
             <span id="finalScore">0</span> / <span id="finalTotal">69</span>
             <span class="result-unit">câu đúng</span>
@@ -75,24 +101,28 @@
           <div id="finalPercent" class="result-percent">0%</div>
         </div>
         <div class="result-meta">
-          <p><strong>Học viên:</strong> <span id="resultStudentName"></span></p>
-          <div class="sub-scores">
-            <span class="sub-score-chip">Part 3: <span id="scorePart3">0</span> / 39</span>
-            <span class="sub-score-chip">Part 4: <span id="scorePart4">0</span> / 30</span>
-          </div>
+          <p><strong>Học viên:</strong> <span id="resultStudentName"></span> • <strong>Đề thi:</strong> <span id="resultTestName"></span></p>
+          <div id="resultBreakdownChips" class="sub-scores"></div>
           <p><strong>Trạng thái lưu:</strong> <span id="saveStatusText"></span></p>
-          <p class="muted-note">Kéo xuống để xem đáp án: câu đúng tô xanh, câu sai tô đỏ kèm đáp án đúng.</p>
-          <div class="result-actions">
-            <button id="retakeBtn" class="btn btn-secondary">Làm lượt mới</button>
-          </div>
+          <p id="resultHintNote" class="muted-note">Kéo xuống phần đã nộp để đối chiếu đáp án chi tiết: câu đúng tô xanh, câu sai tô đỏ kèm đáp án đúng.</p>
+          <div id="resultRetakeActions" class="result-actions"></div>
         </div>
       </div>
 
       <div id="partsContainer"></div>
 
+      <!-- Flexible Bottom Submit Bar (Submit Part 3 Only / Submit Part 4 Only / Submit Full Test) -->
       <div id="submitBar" class="submit-bar">
-        <div class="submit-summary">Đã chọn <strong id="answeredCountBottom">0</strong> / 69 câu</div>
-        <button id="submitTestBtn" class="btn btn-primary btn-lg">Nộp bài</button>
+        <div class="submit-summary">
+          <strong id="submitTestLabel">Test 1</strong>:
+          Tổng <strong id="answeredCountBottom">0</strong>/69 câu
+          (<span id="bottomSubCounts">Part 3: 0/39 • Part 4: 0/30</span>)
+        </div>
+        <div class="submit-actions-group">
+          <button id="submitPart3Btn" type="button" class="btn btn-outline-primary">Nộp riêng Part 3 (39 câu)</button>
+          <button id="submitPart4Btn" type="button" class="btn btn-outline-primary">Nộp riêng Part 4 (30 câu)</button>
+          <button id="submitFullTestBtn" type="button" class="btn btn-primary btn-lg">Nộp cả Test (69 câu)</button>
+        </div>
       </div>
     </section>
 
@@ -100,7 +130,7 @@
     <section id="adminTab" class="tab-panel hidden">
       <div id="adminLockCard" class="admin-lock-card">
         <h2>Khu vực Quản trị (Admin)</h2>
-        <p>Nhập mã passcode để xác thực với máy chủ và xem danh sách điểm của học viên.</p>
+        <p>Nhập mã passcode để xác thực với máy chủ, quản lý mở khóa đề thi và xem bảng điểm học viên.</p>
         <form id="adminPasscodeForm" class="passcode-form">
           <input id="adminPasscodeInput" type="password" inputmode="numeric" placeholder="Nhập passcode..." autocomplete="off" required />
           <button id="adminUnlockBtn" type="submit" class="btn btn-primary">Mở khóa</button>
@@ -109,11 +139,32 @@
       </div>
 
       <div id="adminDashboard" class="admin-dashboard hidden">
+        <!-- SECTION A: SEQUENTIAL TEST UNLOCK MANAGER -->
+        <div class="unlock-manager-card">
+          <div class="unlock-manager-header">
+            <div>
+              <h3>Quản lý Mở khóa Đề thi (Test 1 – Test 6)</h3>
+              <p class="muted">
+                Mặc định chỉ mở <strong>Test 1</strong>. Khi mở khóa tại đây, mọi máy học viên sẽ tự động mở khóa theo (giao diện học viên hiển thị nối tiếp là <strong>Test 1 – Test 6</strong>).
+              </p>
+            </div>
+            <div class="unlock-quick-actions">
+              <button id="unlockNextBtn" type="button" class="btn btn-primary">🔓 Mở khóa đề tiếp theo</button>
+              <button id="resetToTest1Btn" type="button" class="btn btn-outline">Chỉ mở Test 1</button>
+            </div>
+          </div>
+          <div id="adminUnlockGrid" class="unlock-grid"></div>
+          <p id="unlockSyncStatus" class="unlock-sync-msg muted"></p>
+        </div>
+
+        <hr class="admin-divider" />
+
+        <!-- SECTION B: SCOREBOARD -->
         <div class="admin-header-row">
           <div>
             <h2>Bảng điểm học viên</h2>
             <p class="muted">
-              TOEIC Part 3 &amp; Part 4 — Test 1 (tổng 69 câu) • Tab Sheet: <code id="targetSheetLabel"></code>
+              ETS 2026 Part 3 &amp; Part 4 (Test 1 – Test 6) • Tab Sheet: <code id="targetSheetLabel"></code>
             </p>
             <p id="adminSyncStatus" class="sync-status-line">Đang kiểm tra kết nối Cloud...</p>
           </div>
@@ -125,16 +176,31 @@
         </div>
 
         <div id="v1UpgradeBanner" class="warning-banner hidden">
-          <strong>Lưu ý Apps Script:</strong> Google Sheet hiện đang chạy Apps Script v1 (ghi chung vào tab <code>Results</code>; trang này đã tự lọc riêng các bài 69 câu). Để tự động phân luồng sang đúng tab <code>650_Mini test Part 3-4_Test 1_69Qs</code>, hãy cập nhật tệp <code>google-apps-script/Code.gs</code> lên Apps Script.
+          <strong>Lưu ý cập nhật Apps Script (1 lần):</strong> Google Sheet hiện đang chạy Apps Script v1 cũ (chưa hỗ trợ đồng bộ Mở khóa Test 2–6 và tách tab riêng). Hãy mở mục <em>"Cấu hình đồng bộ Google Sheets"</em> ở cuối trang, bấm <strong>Sao chép mã Code.gs mới nhất</strong> và cập nhật bản triển khai (New version) trên Apps Script.
         </div>
 
         <div class="stats-grid">
-          <div class="stat-card"><div class="stat-label">Tổng lượt nộp</div><div id="statTotalCount" class="stat-value">0</div></div>
-          <div class="stat-card"><div class="stat-label">Điểm trung bình</div><div id="statAvgScore" class="stat-value">0 / 69</div></div>
-          <div class="stat-card"><div class="stat-label">Điểm cao nhất</div><div id="statMaxScore" class="stat-value">0 / 69</div></div>
+          <div class="stat-card"><div class="stat-label">Tổng lượt nộp (theo bộ lọc)</div><div id="statTotalCount" class="stat-value">0</div></div>
+          <div class="stat-card"><div class="stat-label">Tỉ lệ đúng trung bình</div><div id="statAvgScore" class="stat-value">0%</div></div>
+          <div class="stat-card"><div class="stat-label">Kết quả cao nhất</div><div id="statMaxScore" class="stat-value">—</div></div>
         </div>
 
         <div class="toolbar">
+          <select id="adminTestFilter" class="filter-select">
+            <option value="ALL">Tất cả đề (Test 1 – Test 6)</option>
+            <option value="Test 1 (Test 1 ETS)">Test 1 (Test 1 ETS)</option>
+            <option value="Test 2 (Test 3 ETS)">Test 2 (Test 3 ETS)</option>
+            <option value="Test 3 (Test 4 ETS)">Test 3 (Test 4 ETS)</option>
+            <option value="Test 4 (Test 5 ETS)">Test 4 (Test 5 ETS)</option>
+            <option value="Test 5 (Test 9 ETS)">Test 5 (Test 9 ETS)</option>
+            <option value="Test 6 (Test 10 ETS)">Test 6 (Test 10 ETS)</option>
+          </select>
+          <select id="adminScopeFilter" class="filter-select">
+            <option value="ALL">Tất cả hình thức nộp</option>
+            <option value="FULL">Cả Test (69 câu)</option>
+            <option value="PART3">Chỉ Part 3 (39 câu)</option>
+            <option value="PART4">Chỉ Part 4 (30 câu)</option>
+          </select>
           <input id="adminSearchInput" type="search" placeholder="Tìm theo họ tên học viên..." />
           <button id="clearLocalBtn" class="btn btn-danger-outline">Xóa dữ liệu cục bộ</button>
         </div>
@@ -143,14 +209,29 @@
           <table class="results-table">
             <thead>
               <tr>
-                <th>#</th><th>Họ và tên</th><th>Điểm</th><th>Tỉ lệ</th><th>Thời gian nộp</th><th>Nguồn</th>
+                <th>#</th><th>Đề / Phần nộp</th><th>Họ và tên</th><th>Điểm</th><th>Tỉ lệ</th><th>Thời gian nộp</th><th>Nguồn</th>
               </tr>
             </thead>
             <tbody id="resultsTableBody">
-              <tr><td colspan="6" class="empty-cell">Chưa có dữ liệu bài làm.</td></tr>
+              <tr><td colspan="7" class="empty-cell">Chưa có dữ liệu bài làm.</td></tr>
             </tbody>
           </table>
         </div>
+
+        <details class="sync-config-card">
+          <summary>Cấu hình đồng bộ Google Sheets &amp; Mã Code.gs v4.1 dùng chung</summary>
+          <div class="sync-config-body">
+            <p class="muted">
+              Dữ liệu điểm đổ về tab <code id="syncSheetCode"></code> và trạng thái mở khóa đề lưu tại tab <code>_AppConfig</code> trên cùng Google Sheet.
+            </p>
+            <div class="sync-input-row">
+              <input id="appsScriptUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+              <button id="saveSyncUrlBtn" type="button" class="btn btn-primary">Lưu URL</button>
+              <button id="copyGasCodeBtn" type="button" class="btn btn-secondary">Sao chép mã Code.gs mới nhất</button>
+            </div>
+            <p id="syncSaveMsg" class="muted"></p>
+          </div>
+        </details>
       </div>
     </section>
   </main>

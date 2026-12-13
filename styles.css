@@ -962,3 +962,349 @@ body {
   font-weight: 700;
   font-size: 0.88rem;
 }
+
+.sub-score-chip.is-right {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.sub-score-chip.is-wrong {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.change-student-btn {
+  margin-left: 8px;
+  background: rgba(37, 99, 235, 0.12);
+  border: none;
+  color: #1e40af;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.change-student-btn:hover {
+  background: rgba(37, 99, 235, 0.22);
+}
+
+/* Sequential Test Selector (Test 1 -> Test 6) */
+.test-selector-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow);
+}
+
+.test-selector-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.selector-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  margin-right: 6px;
+}
+
+.selector-hint {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.86rem;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.btn-link:hover {
+  background: #eff6ff;
+}
+
+.test-selector-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.test-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.test-chip:hover:not(.locked):not(.active) {
+  border-color: #93c5fd;
+  background: #f8fafc;
+}
+
+.test-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
+}
+
+.test-chip.locked {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.test-chip-done {
+  font-size: 0.76rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+}
+
+.test-chip-partial {
+  font-size: 0.76rem;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.test-chip.active .test-chip-done,
+.test-chip.active .test-chip-partial {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.locked-toast {
+  margin: 10px 0 0;
+  font-size: 0.86rem;
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+
+.part-filter-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.part-filter-row .part-filter {
+  margin-bottom: 0;
+}
+
+.active-test-tag {
+  color: var(--primary);
+}
+
+.part-count-inline {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+/* Per-part inline submit card & flexible bottom submit bar */
+.part-submit-footer {
+  margin-top: 16px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: var(--radius);
+  padding: 14px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.part-submit-footer.is-submitted {
+  background: #f0fdf4;
+  border-style: solid;
+  border-color: #86efac;
+}
+
+.part-submit-info {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.part-submit-footer.is-submitted .part-submit-info {
+  color: #15803d;
+}
+
+.btn-outline-primary {
+  background: #eff6ff;
+  border: 1.5px solid #93c5fd;
+  color: #1d4ed8;
+}
+
+.btn-outline-primary:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: var(--primary);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  padding: 7px 13px;
+  font-size: 0.85rem;
+}
+
+.submit-bar {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.submit-actions-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Admin Sequential Unlock Manager */
+.unlock-manager-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+
+.unlock-manager-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.unlock-manager-header h3 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+
+.unlock-quick-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.unlock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 12px;
+}
+
+.unlock-item {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unlock-item.is-open {
+  border-color: #93c5fd;
+  background: #f8fbff;
+}
+
+.unlock-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.unlock-test-name {
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.unlock-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.unlock-badge.open {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.unlock-badge.closed {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.unlock-sync-msg {
+  margin-top: 10px !important;
+}
+
+.admin-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 22px 0;
+}
+
+.filter-select {
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.test-pill-cell {
+  display: inline-block;
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 700;
+  font-size: 0.8rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+}

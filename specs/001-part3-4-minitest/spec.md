@@ -1,17 +1,18 @@
-# Specification: TOEIC Part 3 & Part 4 Mini Test — Test 1 (Questions 32–100)
+# Specification: ETS 2026 TOEIC Part 3 & Part 4 Hub — Test 1 to Test 6
 
 ## 1. Overview
-Build and deploy a GitHub Pages web application for a 69-question TOEIC Listening Part 3 & Part 4 Mini Test (Test 1, Questions 32–100), clearly organized into **Part 3** (39 questions, 13 conversations) and **Part 4** (30 questions, 10 talks), syncing results to tab `650_Mini test Part 3-4_Test 1_69Qs` in Google Sheet `1XXzjtG_wcGkewVJnswNJz_WLQqipMdx0dIQKAyr1S1c`.
+Multi-test GitHub Pages web application hosting **6 TOEIC Listening Part 3 & Part 4 tests** (`Test 1` → `Test 6`, Questions 32–100, 69 questions + 5 visual graphics per test = 414 questions and 30 graphics total), corresponding to ETS 2026 Tests 1, 3, 4, 5, 9, and 10.
 
 ## 2. Functional Requirements
-1. **Student Name Modal**: Require full name entry prior to starting the test, with a direct link to the Admin tab for teachers.
-2. **Clear Part 3 & Part 4 Structure**:
-   - Quick section filter/jump bar (`Tất cả (69 câu)`, `Part 3 (32–70)`, `Part 4 (71–100)`) synchronized with question jump pills.
-   - Official **PART 3 Directions** header + 13 conversation cards (`32–34` through `68–70`), including embedded graphics for `62–64`, `65–67`, and `68–70`.
-   - Official **PART 4 Directions** header + 10 talk cards (`71–73` through `98–100`), including embedded graphics for `95–97` and `98–100`.
-3. **Submission & Answer Review**:
-   - Grade all 69 questions against the official answer key (`32–100`).
-   - Show overall score `X / 69` (`%`) plus sub-scores (`Part 3: A / 39`, `Part 4: B / 30`).
-   - Mark each question card and navigation pill as correct (green) or wrong (red) and display the correct answer `(A)/(B)/(C)/(D)`.
-4. **Admin Tab (Server-Verified Passcode)**:
-   - Server-side passcode verification via Google Apps Script (no passcode stored in frontend), summary stats (`/ 69`), search by student name, formula-safe CSV export, and merged Cloud + Local results table.
+1. **Student Name Modal & Auto-Saved Session**:
+   - Require student full name before starting, with a direct link to Admin for teachers and a `Đổi tên` switcher in the header.
+   - Auto-save submitted parts/tests (`selectedAnswers`, scores, statuses) in `localStorage` so refreshing (`F5`) or switching tests preserves completed work.
+2. **Sequential Test Selector (`Test 1` – `Test 6`)**:
+   - Student UI displays `Test 1` through `Test 6` (only `Test 1` unlocked by default; `Test 2`–`Test 6` locked `🔒` until unlocked in Admin via `_AppConfig` key `ets2026_part34_unlocked_tests`).
+   - Admin UI & Google Sheet `Test` column display explicit ETS mappings: `Test 1 (Test 1 ETS)`, `Test 2 (Test 3 ETS)`, `Test 3 (Test 4 ETS)`, `Test 4 (Test 5 ETS)`, `Test 5 (Test 9 ETS)`, `Test 6 (Test 10 ETS)`.
+3. **Flexible Partial or Full Submission with Post-Submit Answer Keys**:
+   - Clear division between **Part 3 (32–70, 39 Qs)** and **Part 4 (71–100, 30 Qs)**.
+   - Students can choose **Nộp riêng Part 3**, **Nộp riêng Part 4**, or **Nộp cả Test (69 câu)**.
+   - Submitting a part locks that part, displays total right/wrong, **reveals the exact correct answer `(A)/(B)/(C)/(D)`** for every question in that part, and syncs to Google Sheets (`• Part 3`, `• Part 4`, or `• Cả Test`), while keeping the other part open.
+4. **Server-Verified Admin Dashboard**:
+   - Server-side passcode verification via Google Apps Script (`Code.gs` v4.1; zero passcode in frontend), sequential unlock manager, filter by Test and Submission Scope (`Cả Test`, `Part 3`, `Part 4`), search, and formula-safe CSV export.
