@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ETS 2026 TOEIC Part 3 &amp; Part 4 (Test 1 – Test 6)</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="review-mode.css" />
 </head>
 <body>
   <!-- Student Name Modal -->
@@ -139,6 +140,19 @@
       </div>
 
       <div id="adminDashboard" class="admin-dashboard hidden">
+        <div class="admin-mode-bar" role="tablist" aria-label="Chế độ Quản trị">
+          <div class="admin-mode-tabs">
+            <button id="adminModeScoresBtn" type="button" class="admin-mode-btn active">
+              📊 Bảng điểm &amp; Quản lý
+            </button>
+            <button id="adminModeReviewBtn" type="button" class="admin-mode-btn">
+              🖍️ Chế độ Sửa bài (Test 1 – Test 6)
+            </button>
+          </div>
+          <button id="adminQuickLockBtn" type="button" class="btn btn-outline">🔒 Khóa Admin</button>
+        </div>
+
+        <div id="adminScoresPane">
         <!-- SECTION A: SEQUENTIAL TEST UNLOCK MANAGER -->
         <div class="unlock-manager-card">
           <div class="unlock-manager-header">
@@ -232,6 +246,9 @@
             <p id="syncSaveMsg" class="muted"></p>
           </div>
         </details>
+        </div>
+
+        <div id="adminReviewPane" class="admin-review-pane hidden"></div>
       </div>
     </section>
   </main>
@@ -239,5 +256,6 @@
   <script src="config.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
+  <script src="review-mode.js"></script>
 </body>
 </html>
