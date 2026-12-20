@@ -16,6 +16,7 @@
   const SHEET_NAME = CFG.SHEET_NAME || "650_Mini test Part 3-4_Test 1_69Qs";
   const CONFIG_KEY = CFG.CONFIG_KEY || "ets2026_part34_unlocked_tests";
   const GRAPHIC_DIMS = window.GRAPHIC_DIMS || {};
+  const EF = window.ToeicExamFeatures;
 
   const SHARED_GAS_V4_CODE = `// Google Apps Script Web App v4.1 — Dùng chung cho toàn bộ hệ thống Mini Test TOEIC
 // Cập nhật: Deploy -> Manage deployments -> Edit (biểu tượng cây bút) -> Version: New version -> Deploy
@@ -432,6 +433,7 @@ function doPost(e) {
       if (!raw || typeof raw !== "object") return;
       if (typeof raw.studentName === "string" && raw.studentName.trim().length >= 2) {
         studentName = raw.studentName.trim();
+        if (EF) EF.ensureStudent(studentName);
         $("studentNameDisplay").textContent = studentName;
         $("studentBadge").classList.remove("hidden");
         nameModal.classList.add("hidden");
@@ -498,6 +500,7 @@ function doPost(e) {
     $("nameError").classList.add("hidden");
     const prev = studentName;
     studentName = val;
+    if (EF) EF.ensureStudent(val);
     if (prev && prev.toLowerCase() !== val.toLowerCase()) {
       testsList.forEach((t) => {
         answersByTest[t.id] = {};
@@ -770,6 +773,30 @@ function doPost(e) {
 
     updateProgressAndControls();
     renderResultBanner();
+    refreshStartGate();
+  }
+
+  function refreshStartGate() {
+    if (!EF) return;
+    const test = testsById[currentTestId];
+    const st = submissionsByTest[currentTestId] || { part3: null, part4: null };
+    const hasStartedOrSubmitted = Boolean(st.part3 || st.part4 || EF.isStarted(currentTestId));
+    const label = test ? test.title : currentTestId;
+    EF.syncStartGate({
+      isActiveOrDone: hasStartedOrSubmitted,
+      badge: `ETS 2026 PART 3 & PART 4 • ${label.toUpperCase()}`,
+      title: `Sẵn sàng làm ${label}`,
+      subtitle: `${label} gồm 69 câu hỏi (Part 3: 32–70 • Part 4: 71–100). Nhấn Bắt đầu làm bài để mở đề và tính thời gian làm bài.`,
+      chips: [`Học viên: ${studentName || "Chưa nhập"}`, label, "Part 3 (39) + Part 4 (30)"],
+      buttonText: `▶ Bắt đầu làm bài (${label})`,
+      onStart: () => {
+        EF.startTimer(currentTestId);
+        EF.startTimer(`${currentTestId}_p3`);
+        EF.startTimer(`${currentTestId}_p4`);
+        refreshStartGate();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
   }
 
   // Reveals green/red right/wrong AND exact correct answer (A/B/C/D) AFTER submitting that part
@@ -1047,6 +1074,17 @@ function doPost(e) {
     const submittedTestId = currentTestId;
     const adminBase = getAdminBaseLabel(test);
     let entryToSync = null;
+    let detailsQuestions = [];
+
+    function collectPartQuestions(partId) {
+      const list = [];
+      (test.parts || []).forEach((pt) => {
+        if (partId === "full" || pt.id === partId) {
+          pt.groups.forEach((g) => g.questions.forEach((q) => list.push(q)));
+        }
+      });
+      return list;
+    }
 
     if (scope === "part3") {
       const answered = countAnsweredInRange(ans, P3_START, P3_END);
@@ -1054,6 +1092,14 @@ function doPost(e) {
 
       const { score, selectedAnswers } = scoreRange(test, ans, P3_START, P3_END);
       const percentage = Math.round((score / P3_TOTAL) * 100);
+      const durationSeconds = EF ? (EF.getElapsedSeconds(`${submittedTestId}_p3`) || EF.getElapsedSeconds(submittedTestId)) : 0;
+      const durationFormatted = EF ? EF.formatDuration(durationSeconds) : "";
+      if (EF) {
+        EF.clearTimer(`${submittedTestId}_p3`);
+        if (!st.part4) EF.startTimer(`${submittedTestId}_p4`);
+      }
+      detailsQuestions = EF ? EF.buildQuestionDetails(collectPartQuestions("part3"), ans, test.answerKey) : [];
+
       entryToSync = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         testId: test.id,
@@ -1063,6 +1109,8 @@ function doPost(e) {
         score,
         total: P3_TOTAL,
         percentage,
+        durationSeconds,
+        durationFormatted,
         sheet: SHEET_NAME,
         timestamp: new Date().toISOString(),
         source: "Local"
@@ -1075,6 +1123,14 @@ function doPost(e) {
 
       const { score, selectedAnswers } = scoreRange(test, ans, P4_START, P4_END);
       const percentage = Math.round((score / P4_TOTAL) * 100);
+      const durationSeconds = EF ? (EF.getElapsedSeconds(`${submittedTestId}_p4`) || EF.getElapsedSeconds(submittedTestId)) : 0;
+      const durationFormatted = EF ? EF.formatDuration(durationSeconds) : "";
+      if (EF) {
+        EF.clearTimer(`${submittedTestId}_p4`);
+        if (!st.part3) EF.startTimer(`${submittedTestId}_p3`);
+      }
+      detailsQuestions = EF ? EF.buildQuestionDetails(collectPartQuestions("part4"), ans, test.answerKey) : [];
+
       entryToSync = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         testId: test.id,
@@ -1084,6 +1140,8 @@ function doPost(e) {
         score,
         total: P4_TOTAL,
         percentage,
+        durationSeconds,
+        durationFormatted,
         sheet: SHEET_NAME,
         timestamp: new Date().toISOString(),
         source: "Local"
@@ -1100,6 +1158,14 @@ function doPost(e) {
       const totalScore = r3.score + r4.score;
       const percentage = Math.round((totalScore / TOTAL) * 100);
       const nowIso = new Date().toISOString();
+      const durationSeconds = EF ? EF.getElapsedSeconds(submittedTestId) : 0;
+      const durationFormatted = EF ? EF.formatDuration(durationSeconds) : "";
+      if (EF) {
+        EF.clearTimer(submittedTestId);
+        EF.clearTimer(`${submittedTestId}_p3`);
+        EF.clearTimer(`${submittedTestId}_p4`);
+      }
+      detailsQuestions = EF ? EF.buildQuestionDetails(collectPartQuestions("full"), ans, test.answerKey) : [];
 
       entryToSync = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1112,6 +1178,8 @@ function doPost(e) {
         part4: r4.score,
         total: TOTAL,
         percentage,
+        durationSeconds,
+        durationFormatted,
         sheet: SHEET_NAME,
         timestamp: nowIso,
         source: "Local"
@@ -1170,7 +1238,11 @@ function doPost(e) {
         const res = await fetch(buildSheetSyncUrl(baseUrl), {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(entryToSync)
+          body: JSON.stringify({
+            ...entryToSync,
+            examLabel: `ETS 2026 Part 3 & Part 4 — ${entryToSync.testTitle}`,
+            questionDetails: detailsQuestions
+          })
         });
         const respData = await res.json().catch(() => null);
         const ok = res.ok && (!respData || respData.status === "ok" || respData.result === "success");
@@ -1203,10 +1275,21 @@ function doPost(e) {
     if (scope === "part3" || scope === "full") {
       st.part3 = null;
       for (let n = P3_START; n <= P3_END; n++) delete ans[n];
+      if (EF) {
+        if (scope === "full" || !st.part4) EF.clearTimer(`${currentTestId}_p3`);
+        else EF.startTimer(`${currentTestId}_p3`);
+      }
     }
     if (scope === "part4" || scope === "full") {
       st.part4 = null;
       for (let n = P4_START; n <= P4_END; n++) delete ans[n];
+      if (EF) {
+        if (scope === "full" || !st.part3) EF.clearTimer(`${currentTestId}_p4`);
+        else EF.startTimer(`${currentTestId}_p4`);
+      }
+    }
+    if (EF && !st.part3 && !st.part4) {
+      EF.clearTimer(currentTestId);
     }
     saveStudentSession();
     renderTestSelector();
@@ -1353,7 +1436,7 @@ function doPost(e) {
         ...r,
         source: "Cloud"
       }));
-      return { ok: true, multiTab: isMultiTab, configSupported: Boolean(data.configSupported), rows };
+      return { ok: true, multiTab: isMultiTab, configSupported: Boolean(data.configSupported), rawPayload: data, rows };
     }
     return { ok: false, reason: "invalid_payload" };
   }
@@ -1392,6 +1475,7 @@ function doPost(e) {
         $("appsScriptUrlInput").value = getAppsScriptUrl();
         renderAdminUnlockManager();
         fetchCloudUnlockedConfig();
+        if (EF) EF.onAdminUnlocked(entered, outcome.rawPayload);
         applyCloudPayloadToAdmin(outcome);
       } else if (outcome.reason === "unauthorized") {
         errEl.textContent = "Passcode không đúng. Vui lòng thử lại.";
@@ -1413,6 +1497,7 @@ function doPost(e) {
     adminUnlocked = false;
     adminSessionPasscode = "";
     cachedResults = [];
+    if (EF) EF.onAdminLocked();
     $("adminDashboard").classList.add("hidden");
     $("adminLockCard").classList.remove("hidden");
   });
@@ -1425,6 +1510,7 @@ function doPost(e) {
     try {
       const outcome = await fetchCloudAdminData(adminSessionPasscode);
       if (outcome.ok) {
+        if (EF) EF.applyCloudMetadata(outcome.rawPayload);
         applyCloudPayloadToAdmin(outcome);
       } else if (outcome.reason === "unauthorized") {
         $("lockAdminBtn").click();
@@ -1488,7 +1574,7 @@ function doPost(e) {
     const body = $("resultsTableBody");
     if (!rows.length) {
       const msg = cachedResults.length ? "Không tìm thấy kết quả phù hợp với bộ lọc." : "Chưa có dữ liệu bài làm.";
-      body.innerHTML = `<tr><td colspan="7" class="empty-cell">${msg}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="8" class="empty-cell">${msg}</td></tr>`;
       return;
     }
 
@@ -1496,6 +1582,7 @@ function doPost(e) {
       .map((r, i) => {
         const tot = Number(r.total || TOTAL);
         const pct = r.percentage ?? Math.round((Number(r.score) / tot) * 100);
+        const dur = r.durationFormatted || (EF && r.durationSeconds ? EF.formatDurationCompact(r.durationSeconds) : "—");
         const src = r.source === "Cloud" ? "Cloud" : "Local";
         const srcClass = src === "Cloud" ? "cloud" : "local";
         return `<tr>
@@ -1504,6 +1591,7 @@ function doPost(e) {
           <td><strong>${escapeHtml(r.name)}</strong></td>
           <td><strong>${Number(r.score)} / ${tot}</strong></td>
           <td>${pct}%</td>
+          <td>${escapeHtml(dur)}</td>
           <td>${escapeHtml(new Date(r.timestamp).toLocaleString("vi-VN"))}</td>
           <td><span class="source-chip ${srcClass}">${src}</span></td>
         </tr>`;
@@ -1533,7 +1621,7 @@ function doPost(e) {
       alert("Chưa có dữ liệu để xuất.");
       return;
     }
-    const header = ["STT", "De / Phan nop", "Ho ten", "Diem", "Tong cau", "Ti le (%)", "Thoi gian", "Nguon"];
+    const header = ["STT", "De / Phan nop", "Ho ten", "Diem", "Tong cau", "Ti le (%)", "Thoi luong", "Thoi gian", "Nguon"];
     const lines = rows.map((r, i) => {
       const tot = Number(r.total || TOTAL);
       return [
@@ -1543,6 +1631,7 @@ function doPost(e) {
         Number(r.score),
         tot,
         r.percentage ?? Math.round((Number(r.score) / tot) * 100),
+        sanitizeCsvCell(r.durationFormatted || (EF && r.durationSeconds ? EF.formatDurationCompact(r.durationSeconds) : "")),
         sanitizeCsvCell(new Date(r.timestamp).toLocaleString("vi-VN")),
         sanitizeCsvCell(r.source || "Local")
       ].join(",");
@@ -1571,8 +1660,8 @@ function doPost(e) {
 
   $("copyGasCodeBtn").addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(SHARED_GAS_V4_CODE);
-      $("syncSaveMsg").textContent = "✓ Đã sao chép mã Code.gs v4.1 dùng chung! Hãy dán vào Extensions → Apps Script trên Google Sheet và bấm Deploy → Manage deployments → Edit → New version.";
+      await navigator.clipboard.writeText(window.TOEIC_SHARED_GAS_CODE || SHARED_GAS_V4_CODE);
+      $("syncSaveMsg").textContent = "✓ Đã sao chép mã Code.gs v4.2 dùng chung! Hãy dán vào Extensions → Apps Script trên Google Sheet và bấm Deploy → Manage deployments → Edit → New version.";
     } catch {
       $("syncSaveMsg").textContent = "Không thể sao chép tự động. Vui lòng mở file google-apps-script/Code.gs trong mã nguồn.";
     }

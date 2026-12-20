@@ -1,0 +1,771 @@
+/* ==========================================================================
+   Shared Exam Features Module:
+     1) Student Start Gate + Hidden Duration Timer (bấm "Bắt đầu làm bài" -> đếm giờ ẩn)
+     2) Admin Email Notification ON/OFF Toggle + Recipient Settings (Apps Script v4.2)
+     3) Question Breakdown Builder + Shared Code.gs v4.2 Source
+   Security: Passcode is ONLY kept in private closure during active Admin session & wiped on lock.
+   ========================================================================== */
+(() => {
+  const SHARED_GAS_V42_CODE = `// Google Apps Script Web App v4.2 — Dùng chung cho toàn bộ hệ thống Mini Test TOEIC
+// Cập nhật: Deploy -> Manage deployments -> Edit (cây bút) -> Version: New version -> Deploy (cấp quyền gửi email nếu được hỏi)
+
+const DEFAULT_SHEET_NAME = "650_Mini test Part 7 Đơn_ 29Qs";
+const CONFIG_SHEET_NAME = "_AppConfig";
+const EMAIL_CFG_PREFIX = "email_notify_cfg::";
+const PASSCODE_SALT = "toeic-admin-v4:";
+const DEFAULT_PASSCODE_SHA256 = "b82fa24a24dd2ee388a17b259f398bffb9e5c3ce62923c0512e0df2d077d4bc7";
+
+function jsonResponse(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function sha256Hex(input) {
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, input, Utilities.Charset.UTF_8);
+  let hex = "";
+  for (let i = 0; i < digest.length; i++) hex += ("0" + (digest[i] & 0xff).toString(16)).slice(-2);
+  return hex;
+}
+
+function isValidAdminPasscode(candidate) {
+  const val = String(candidate || "").trim();
+  if (!val) return false;
+  const customProp = PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE");
+  if (customProp) return val === String(customProp).trim();
+  return sha256Hex(PASSCODE_SALT + val) === DEFAULT_PASSCODE_SHA256;
+}
+
+function escapeHtmlServer_(str) {
+  return String(str == null ? "" : str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function formatDurationVn_(sec) {
+  const n = Math.max(0, Math.round(Number(sec || 0)));
+  if (!n) return "—";
+  const hrs = Math.floor(n / 3600);
+  const mins = Math.floor((n % 3600) / 60);
+  const secs = n % 60;
+  const parts = [];
+  if (hrs > 0) parts.push(hrs + " giờ");
+  if (mins > 0 || hrs > 0) parts.push((hrs > 0 && mins < 10 ? "0" + mins : mins) + " phút");
+  parts.push(((mins > 0 || hrs > 0) && secs < 10 ? "0" + secs : secs) + " giây");
+  return parts.join(" ");
+}
+
+function getOrCreateSheet(sheetName, hasTestCol, hasDurationCol) {
+  const targetName = String(sheetName || DEFAULT_SHEET_NAME).trim() || DEFAULT_SHEET_NAME;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(targetName);
+  if (!sheet) sheet = ss.insertSheet(targetName);
+  if (sheet.getLastRow() === 0) {
+    const header = ["ID", "Timestamp", "Name", "Score", "Total", "Percentage"];
+    if (hasTestCol) header.push("Test");
+    if (hasDurationCol) header.push("Duration");
+    sheet.appendRow(header);
+  }
+  return sheet;
+}
+
+function getSheetColumnMap(sheet) {
+  const map = { id: 0, timestamp: 1, name: 2, score: 3, total: 4, percentage: 5, test: -1, duration: -1, maxCol: 6 };
+  if (!sheet || sheet.getLastRow() === 0) return map;
+  const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0];
+  map.maxCol = headers.length;
+  for (let c = 0; c < headers.length; c++) {
+    const h = String(headers[c] || "").trim().toLowerCase();
+    if (h === "id") map.id = c;
+    else if (h === "timestamp") map.timestamp = c;
+    else if (h === "name") map.name = c;
+    else if (h === "score") map.score = c;
+    else if (h === "total") map.total = c;
+    else if (h === "percentage") map.percentage = c;
+    else if (h === "test") map.test = c;
+    else if (h === "duration" || h === "thời lượng" || h === "thoi luong") map.duration = c;
+  }
+  return map;
+}
+
+function ensureColumn_(sheet, headerName) {
+  const headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0];
+  const targetLower = headerName.toLowerCase();
+  for (let c = 0; c < headers.length; c++) {
+    const h = String(headers[c] || "").trim().toLowerCase();
+    if (h === targetLower || (targetLower === "duration" && (h === "thời lượng" || h === "thoi luong"))) return c;
+  }
+  const newColIdx = headers.length;
+  sheet.getRange(1, newColIdx + 1).setValue(headerName).setFontWeight("bold");
+  return newColIdx;
+}
+
+function getConfigSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(CONFIG_SHEET_NAME);
+  if (!sheet) { sheet = ss.insertSheet(CONFIG_SHEET_NAME); sheet.appendRow(["Key", "Value", "UpdatedAt"]); }
+  return sheet;
+}
+
+function readConfigValue(key) {
+  const rows = getConfigSheet().getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === String(key)) { try { return JSON.parse(rows[i][1]); } catch (err) { return rows[i][1]; } }
+  }
+  return null;
+}
+
+function writeConfigValue(key, value) {
+  const sheet = getConfigSheet();
+  const rows = sheet.getDataRange().getValues();
+  const serialized = JSON.stringify(value);
+  const now = new Date().toISOString();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]) === String(key)) { sheet.getRange(i + 1, 2, 1, 2).setValues([[serialized, now]]); return; }
+  }
+  sheet.appendRow([String(key), serialized, now]);
+}
+
+function normalizeTimestamp(ts) { return (ts instanceof Date) ? ts.toISOString() : String(ts || ""); }
+
+function getDefaultAdminEmail_() {
+  try { const eff = Session.getEffectiveUser().getEmail(); if (eff) return String(eff).trim(); } catch (e) {}
+  try { const owner = SpreadsheetApp.getActiveSpreadsheet().getOwner(); if (owner && owner.getEmail()) return String(owner.getEmail()).trim(); } catch (e2) {}
+  return "";
+}
+
+function resolveEmailConfig_(sheetName) {
+  const saved = readConfigValue(EMAIL_CFG_PREFIX + sheetName);
+  const enabled = (saved && typeof saved.enabled === "boolean") ? saved.enabled : true;
+  const recipient = (saved && typeof saved.recipient === "string") ? saved.recipient.trim() : "";
+  const ownerEmail = getDefaultAdminEmail_();
+  return { enabled: enabled, recipient: recipient, ownerEmail: ownerEmail, effectiveRecipient: recipient || ownerEmail };
+}
+
+function buildSubmissionEmail_(data, sheetName) {
+  const name = String(data.name || "Học viên");
+  const examTitle = String(data.examLabel || data.testTitle || sheetName);
+  const score = Number(data.score || 0);
+  const total = Number(data.total || 0);
+  const wrongCount = Math.max(0, total - score);
+  const percentage = data.percentage != null ? Number(data.percentage) : (total ? Math.round((score / total) * 100) : 0);
+  const durationText = String(data.durationFormatted || "").trim() || formatDurationVn_(data.durationSeconds);
+  let submittedTimeVN = "";
+  try { submittedTimeVN = Utilities.formatDate(data.timestamp ? new Date(data.timestamp) : new Date(), "Asia/Ho_Chi_Minh", "HH:mm:ss dd/MM/yyyy"); } catch (e) { submittedTimeVN = String(data.timestamp || ""); }
+  const subParts = [];
+  if (data.part1 != null && data.part2 != null) subParts.push("Part 1: " + data.part1 + "/6 | Part 2: " + data.part2 + "/25");
+  if (data.part3 != null && data.part4 != null) subParts.push("Part 3: " + data.part3 + "/39 | Part 4: " + data.part4 + "/30");
+  const details = Array.isArray(data.questionDetails) ? data.questionDetails : [];
+  const rightList = [], wrongList = [], rowsHtml = [], textLines = [];
+  for (let i = 0; i < details.length; i++) {
+    const it = details[i], qNum = it.q != null ? it.q : (i + 1), chosen = it.chosen ? String(it.chosen) : "Chưa chọn", correct = it.correct ? String(it.correct) : "—", ok = Boolean(it.isCorrect);
+    if (ok) rightList.push(String(qNum)); else wrongList.push("Câu " + qNum + " (" + chosen + " → " + correct + ")");
+    const stText = ok ? "✓ Đúng" : "✗ Sai";
+    rowsHtml.push('<tr style="background:' + (ok ? "#f0fdf4" : "#fef2f2") + ';"><td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;">Câu ' + escapeHtmlServer_(qNum) + '</td><td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;color:' + (ok ? "#15803d" : "#b91c1c") + ';">' + stText + '</td><td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;">' + escapeHtmlServer_(chosen) + '</td><td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-weight:700;">' + escapeHtmlServer_(correct) + '</td></tr>');
+    textLines.push("  - Câu " + qNum + ": " + stText + " | Chọn: " + chosen + " | Đáp án: " + correct);
+  }
+  const subject = "[TOEIC] Bài nộp mới: " + name + " (" + score + "/" + total + " - " + percentage + "%) — " + examTitle;
+  const subPartsHtml = subParts.length ? '<p style="margin:6px 0 0;font-size:13px;color:#1e40af;font-weight:700;">' + escapeHtmlServer_(subParts.join(" • ")) + '</p>' : "";
+  const detailsBlockHtml = details.length
+    ? '<div style="margin-top:18px;"><h3 style="margin:0 0 8px;font-size:15px;color:#0f172a;">Chi tiết Đúng / Sai từng câu (' + details.length + ' câu)</h3><p style="margin:0 0 10px;font-size:13px;color:#334155;"><strong>Câu đúng (' + rightList.length + '):</strong> ' + (rightList.length ? escapeHtmlServer_(rightList.join(", ")) : "Không có") + '<br/><strong>Câu sai / bỏ trống (' + wrongList.length + '):</strong> ' + (wrongList.length ? escapeHtmlServer_(wrongList.join(", ")) : "Không có") + '</p><table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #cbd5e1;"><thead><tr style="background:#eff6ff;color:#1e3a8a;text-align:left;"><th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Câu</th><th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Kết quả</th><th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Học viên chọn</th><th style="padding:8px 10px;border-bottom:1px solid #cbd5e1;">Đáp án đúng</th></tr></thead><tbody>' + rowsHtml.join("") + '</tbody></table></div>'
+    : "";
+  const htmlBody = '<div style="font-family:Segoe UI,Arial,sans-serif;max-width:680px;margin:0 auto;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;"><div style="background:#1e3a8a;color:#ffffff;padding:18px 22px;"><div style="font-size:12px;letter-spacing:0.06em;opacity:0.85;font-weight:700;">THÔNG BÁO BÀI NỘP TOEIC</div><h2 style="margin:4px 0 0;font-size:19px;">' + escapeHtmlServer_(examTitle) + '</h2></div><div style="padding:20px 22px;"><table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;font-size:14px;"><tr><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;width:42%;color:#475569;"><strong>Họ và tên học viên</strong></td><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;font-weight:800;font-size:15px;">' + escapeHtmlServer_(name) + '</td></tr><tr><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#475569;"><strong>Tổng điểm</strong></td><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;"><strong style="color:#1d4ed8;font-size:16px;">' + score + ' / ' + total + ' (' + percentage + '%)</strong> — Đúng ' + score + ', Sai ' + wrongCount + subPartsHtml + '</td></tr><tr><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#475569;"><strong>Tổng thời lượng làm bài</strong></td><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;font-weight:700;">⏱ ' + escapeHtmlServer_(durationText) + '</td></tr><tr><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#475569;"><strong>Thời gian nộp</strong></td><td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;">' + escapeHtmlServer_(submittedTimeVN) + '</td></tr><tr><td style="padding:9px 14px;color:#475569;"><strong>Tab Google Sheet</strong></td><td style="padding:9px 14px;"><code>' + escapeHtmlServer_(sheetName) + '</code></td></tr></table>' + detailsBlockHtml + '</div></div>';
+  const plainBody = ["THONG BAO BAI NOP TOEIC: " + examTitle, "Ho ten: " + name, "Tong diem: " + score + "/" + total + " (" + percentage + "%)", subParts.join(" | "), "Thoi luong lam bai: " + durationText, "Thoi gian nop: " + submittedTimeVN, "", textLines.join("\n")].filter(Boolean).join("\n");
+  return { subject: subject, htmlBody: htmlBody, plainBody: plainBody };
+}
+
+function doGet(e) {
+  const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : "";
+  if (action === "getConfig") {
+    const key = (e && e.parameter && e.parameter.key) ? String(e.parameter.key) : "";
+    if (key.indexOf(EMAIL_CFG_PREFIX) === 0) return jsonResponse({ status: "unauthorized", message: "Protected config key" });
+    return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, key: key, value: readConfigValue(key) });
+  }
+  const providedPass = (e && e.parameter && e.parameter.passcode) ? e.parameter.passcode : "";
+  if (!isValidAdminPasscode(providedPass)) return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
+  const requestedSheet = (e && e.parameter && e.parameter.sheet) ? String(e.parameter.sheet).trim() : DEFAULT_SHEET_NAME;
+  if (requestedSheet === CONFIG_SHEET_NAME) return jsonResponse({ status: "error", message: "Reserved sheet name" });
+  const sheet = getOrCreateSheet(requestedSheet, false, false);
+  const colMap = getSheetColumnMap(sheet);
+  const rows = sheet.getDataRange().getValues();
+  const results = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r[colMap.name]) continue;
+    const item = { id: String(r[colMap.id] || ""), timestamp: normalizeTimestamp(r[colMap.timestamp]), name: String(r[colMap.name]), score: Number(r[colMap.score] || 0), total: Number(r[colMap.total] || 0), percentage: Number(r[colMap.percentage] || 0), sheet: sheet.getName(), source: "Cloud" };
+    if (colMap.test !== -1 && r[colMap.test]) item.testTitle = String(r[colMap.test]);
+    if (colMap.duration !== -1 && r[colMap.duration]) item.durationFormatted = String(r[colMap.duration]);
+    results.push(item);
+  }
+  return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, emailConfig: resolveEmailConfig_(sheet.getName()), sheet: sheet.getName(), results: results.reverse() });
+}
+
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    const data = JSON.parse(e.postData.contents);
+    const targetSheet = String(data.sheet || (e && e.parameter && e.parameter.sheet) || DEFAULT_SHEET_NAME).trim() || DEFAULT_SHEET_NAME;
+    if (data.action === "setConfig") {
+      if (!isValidAdminPasscode(data.passcode)) return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
+      if (String(data.key || "").indexOf(EMAIL_CFG_PREFIX) === 0) return jsonResponse({ status: "error", message: "Use setEmailConfig" });
+      writeConfigValue(data.key, data.value);
+      return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, key: data.key, value: data.value });
+    }
+    if (data.action === "setEmailConfig") {
+      if (!isValidAdminPasscode(data.passcode)) return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
+      const recipientStr = String(data.recipient || "").trim();
+      if (recipientStr && recipientStr.indexOf("@") === -1) return jsonResponse({ status: "error", message: "Địa chỉ email không hợp lệ." });
+      writeConfigValue(EMAIL_CFG_PREFIX + targetSheet, { enabled: Boolean(data.enabled), recipient: recipientStr });
+      return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, emailConfig: resolveEmailConfig_(targetSheet) });
+    }
+    if (data.action === "testEmail") {
+      if (!isValidAdminPasscode(data.passcode)) return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
+      const cfg = resolveEmailConfig_(targetSheet);
+      const dest = String(data.recipient || "").trim() || cfg.effectiveRecipient;
+      if (!dest) return jsonResponse({ status: "error", message: "Chưa có địa chỉ email người nhận." });
+      MailApp.sendEmail({ to: dest, subject: "[TOEIC] Email kiểm tra thông báo nộp bài — " + targetSheet, body: "Hệ thống thông báo bài nộp TOEIC cho tab \\"" + targetSheet + "\\" đã hoạt động.\\nNgười nhận: " + dest });
+      return jsonResponse({ status: "ok", sentTo: dest, emailNotifySupported: true });
+    }
+    if (targetSheet === CONFIG_SHEET_NAME) return jsonResponse({ status: "error", message: "Reserved sheet name" });
+    const wantsTestCol = Boolean(data.testTitle);
+    const hasDuration = Boolean(data.durationFormatted || Number(data.durationSeconds || 0) > 0);
+    const sheet = getOrCreateSheet(targetSheet, wantsTestCol, hasDuration);
+    if (wantsTestCol) ensureColumn_(sheet, "Test");
+    if (hasDuration) ensureColumn_(sheet, "Duration");
+    const colMap = getSheetColumnMap(sheet);
+    const rowArr = [];
+    for (let c = 0; c < colMap.maxCol; c++) rowArr.push("");
+    rowArr[colMap.id] = data.id || Utilities.getUuid();
+    rowArr[colMap.timestamp] = data.timestamp || new Date().toISOString();
+    rowArr[colMap.name] = data.name || "Unknown";
+    rowArr[colMap.score] = Number(data.score || 0);
+    rowArr[colMap.total] = Number(data.total || 0);
+    rowArr[colMap.percentage] = Number(data.percentage || 0);
+    if (colMap.test !== -1) rowArr[colMap.test] = data.testTitle || "Test 1";
+    if (colMap.duration !== -1) rowArr[colMap.duration] = String(data.durationFormatted || formatDurationVn_(data.durationSeconds));
+    sheet.appendRow(rowArr);
+    let emailSent = false, emailError = "";
+    const emailCfg = resolveEmailConfig_(sheet.getName());
+    if (emailCfg.enabled && emailCfg.effectiveRecipient) {
+      try {
+        const mail = buildSubmissionEmail_(data, sheet.getName());
+        MailApp.sendEmail({ to: emailCfg.effectiveRecipient, subject: mail.subject, body: mail.plainBody, htmlBody: mail.htmlBody });
+        emailSent = true;
+      } catch (mailErr) { emailError = mailErr && mailErr.message ? mailErr.message : String(mailErr); }
+    }
+    return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, emailSent: emailSent, emailError: emailError, sheet: sheet.getName() });
+  } catch (err) {
+    return jsonResponse({ status: "error", message: err.message });
+  } finally { lock.releaseLock(); }
+}`;
+
+  const CFG = window.APP_CONFIG || {};
+  const SHEET_NAME = CFG.SHEET_NAME || document.title || "TOEIC_Test";
+  const STORAGE_KEY_TIMERS = `toeic_hidden_timers_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const STORAGE_KEY_EMAIL_CACHE = `toeic_email_cfg_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+
+  // Admin passcode is strictly kept in private closure memory during active unlocked session and wiped on lock
+  let activePasscode = "";
+  let emailNotifySupported = true;
+  let emailConfigState = loadCachedEmailConfig();
+  let timerState = loadTimerState();
+  let activeStartHandler = null;
+
+  function loadTimerState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_TIMERS) || "{}");
+      if (raw && typeof raw === "object") {
+        return {
+          student: String(raw.student || ""),
+          startedAtByKey: (raw.startedAtByKey && typeof raw.startedAtByKey === "object") ? raw.startedAtByKey : {}
+        };
+      }
+    } catch {
+      // Ignore
+    }
+    return { student: "", startedAtByKey: {} };
+  }
+
+  function saveTimerState() {
+    try {
+      localStorage.setItem(STORAGE_KEY_TIMERS, JSON.stringify(timerState));
+    } catch {
+      // Ignore quota
+    }
+  }
+
+  function loadCachedEmailConfig() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_EMAIL_CACHE) || "null");
+      if (raw && typeof raw === "object") {
+        return {
+          enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+          recipient: String(raw.recipient || ""),
+          ownerEmail: String(raw.ownerEmail || "")
+        };
+      }
+    } catch {
+      // Ignore
+    }
+    return { enabled: true, recipient: "", ownerEmail: "" };
+  }
+
+  function saveCachedEmailConfig() {
+    try {
+      localStorage.setItem(STORAGE_KEY_EMAIL_CACHE, JSON.stringify(emailConfigState));
+    } catch {
+      // Ignore
+    }
+  }
+
+  function formatDuration(totalSeconds) {
+    const n = Math.max(0, Math.round(Number(totalSeconds || 0)));
+    if (!n) return "—";
+    const hrs = Math.floor(n / 3600);
+    const mins = Math.floor((n % 3600) / 60);
+    const secs = n % 60;
+    const parts = [];
+    if (hrs > 0) parts.push(`${hrs} giờ`);
+    if (mins > 0 || hrs > 0) parts.push(`${hrs > 0 && mins < 10 ? "0" + mins : mins} phút`);
+    parts.push(`${(mins > 0 || hrs > 0) && secs < 10 ? "0" + secs : secs} giây`);
+    return parts.join(" ");
+  }
+
+  function formatDurationCompact(totalSeconds) {
+    const n = Math.max(0, Math.round(Number(totalSeconds || 0)));
+    if (!n) return "—";
+    const hrs = Math.floor(n / 3600);
+    const mins = Math.floor((n % 3600) / 60);
+    const secs = n % 60;
+    if (hrs > 0) return `${hrs}h${String(mins).padStart(2, "0")}p${String(secs).padStart(2, "0")}s`;
+    if (mins > 0) return `${mins}p${String(secs).padStart(2, "0")}s`;
+    return `${secs}s`;
+  }
+
+  // ---------- Hidden Timer Management ----------
+  function ensureStudent(name) {
+    const norm = String(name || "").trim().toLowerCase();
+    if (norm && timerState.student !== norm) {
+      timerState = { student: norm, startedAtByKey: {} };
+      saveTimerState();
+    }
+  }
+
+  function isStarted(scopeKey) {
+    const ts = timerState.startedAtByKey[scopeKey];
+    return typeof ts === "number" && ts > 0;
+  }
+
+  function startTimer(scopeKey) {
+    const now = Date.now();
+    timerState.startedAtByKey[scopeKey] = now;
+    saveTimerState();
+    return now;
+  }
+
+  function getElapsedSeconds(scopeKey) {
+    const ts = timerState.startedAtByKey[scopeKey];
+    if (typeof ts !== "number" || ts <= 0) return 0;
+    return Math.max(1, Math.round((Date.now() - ts) / 1000));
+  }
+
+  function clearTimer(scopeKey) {
+    delete timerState.startedAtByKey[scopeKey];
+    saveTimerState();
+  }
+
+  function clearAllTimers() {
+    timerState.startedAtByKey = {};
+    saveTimerState();
+  }
+
+  // ---------- Start Gate UI ----------
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function syncStartGate(opts) {
+    const testTab = document.getElementById("testTab");
+    const gate = document.getElementById("testStartGate");
+    if (!testTab || !gate) return;
+
+    const alreadyActiveOrDone = Boolean(opts && opts.isActiveOrDone);
+    if (alreadyActiveOrDone) {
+      testTab.classList.remove("awaiting-start");
+      gate.classList.add("hidden");
+      activeStartHandler = null;
+      return;
+    }
+
+    const badge = (opts && opts.badge) || "SẴN SÀNG LÀM BÀI";
+    const title = (opts && opts.title) || "Sẵn sàng bắt đầu làm bài";
+    const subtitle =
+      (opts && opts.subtitle) ||
+      "Nhấn nút bên dưới để mở đề và bắt đầu làm bài. Hệ thống sẽ ghi nhận thời lượng làm bài của bạn khi nộp.";
+    const chips = Array.isArray(opts && opts.chips) ? opts.chips : [];
+    const btnText = (opts && opts.buttonText) || "▶ Bắt đầu làm bài";
+
+    const chipsHtml = chips
+      .map((c) => `<span class="start-gate-chip">${escapeHtml(c)}</span>`)
+      .join("");
+
+    gate.innerHTML = `
+      <div class="start-gate-card">
+        <div class="start-gate-badge">${escapeHtml(badge)}</div>
+        <h2>${escapeHtml(title)}</h2>
+        <p class="start-gate-sub">${escapeHtml(subtitle)}</p>
+        ${chipsHtml ? `<div class="start-gate-meta">${chipsHtml}</div>` : ""}
+        <button id="startTestBtn" type="button" class="start-gate-btn">${escapeHtml(btnText)}</button>
+      </div>
+    `;
+
+    activeStartHandler = typeof (opts && opts.onStart) === "function" ? opts.onStart : null;
+    const btn = document.getElementById("startTestBtn");
+    if (btn) {
+      btn.addEventListener("click", () => {
+        if (activeStartHandler) activeStartHandler();
+      });
+    }
+
+    gate.classList.remove("hidden");
+    testTab.classList.add("awaiting-start");
+  }
+
+  // ---------- Question Breakdown Builder ----------
+  function buildQuestionDetails(questionsOrNumbers, chosenMap, keyMapOrField) {
+    if (!Array.isArray(questionsOrNumbers)) return [];
+    return questionsOrNumbers.map((item, idx) => {
+      let qNum;
+      let correct = "";
+      if (typeof item === "number" || typeof item === "string") {
+        qNum = Number(item);
+        correct = keyMapOrField ? String(keyMapOrField[String(qNum)] || keyMapOrField[qNum] || "") : "";
+      } else {
+        qNum = Number(item.number != null ? item.number : (item.id != null ? item.id : idx + 1));
+        correct = item.a
+          ? String(item.a)
+          : keyMapOrField
+            ? String(keyMapOrField[String(qNum)] || keyMapOrField[qNum] || "")
+            : "";
+      }
+      const chosen = chosenMap && (chosenMap[qNum] || chosenMap[String(qNum)]) ? String(chosenMap[qNum] || chosenMap[String(qNum)]) : null;
+      return {
+        q: qNum,
+        chosen,
+        correct,
+        isCorrect: Boolean(chosen && correct && chosen === correct)
+      };
+    });
+  }
+
+  // ---------- Admin Email Notification UI ----------
+  function getAppsScriptUrl() {
+    const lsKeys = [
+      "toeic_part7_apps_script_url",
+      "toeic_part5_hk3_test1_apps_script_url",
+      "ets2026_part5_apps_script_url",
+      "toeic_part34_apps_script_url",
+      "toeic_part12_apps_script_url",
+      "toeic_part34_easyedu_no2_apps_script_url"
+    ];
+    for (const k of lsKeys) {
+      const val = localStorage.getItem(k);
+      if (val) return val;
+    }
+    return CFG.APPS_SCRIPT_URL || "";
+  }
+
+  function renderAdminEmailCard() {
+    const slot = document.getElementById("adminEmailNotifySlot");
+    if (!slot) return;
+
+    const isOn = Boolean(emailConfigState.enabled);
+    const effective = emailConfigState.recipient || emailConfigState.ownerEmail;
+    const ownerPlaceholder = emailConfigState.ownerEmail
+      ? `Mặc định: ${emailConfigState.ownerEmail}`
+      : "Mặc định: Email chủ Google Sheet";
+
+    slot.innerHTML = `
+      <div id="adminEmailNotifyCard" class="admin-email-card">
+        <div class="admin-email-header">
+          <div class="admin-email-title-wrap">
+            <div class="admin-email-title-row">
+              <h3>📧 Thông báo Email khi học viên nộp bài</h3>
+              <span id="adminEmailStatePill" class="email-state-pill ${isOn ? "is-on" : "is-off"}">
+                ${isOn ? "Đang BẬT" : "Đang TẮT"}
+              </span>
+            </div>
+            <p class="admin-email-desc">
+              Khi bật, hệ thống tự động gửi email chứa <strong>họ tên, tổng điểm, chi tiết đúng/sai từng câu và tổng thời lượng làm bài</strong> của học viên ngay khi nộp bài.
+            </p>
+          </div>
+          <label class="email-switch-label" title="Bật / Tắt thông báo Email cho trang này">
+            <input id="adminEmailToggle" type="checkbox" class="email-switch-input" ${isOn ? "checked" : ""} />
+            <span class="email-switch-slider"></span>
+            <span id="adminEmailSwitchText">${isOn ? "Bật nhận email" : "Tắt nhận email"}</span>
+          </label>
+        </div>
+
+        <div class="admin-email-config-row">
+          <label for="adminEmailRecipientInput">Email nhận:</label>
+          <input
+            id="adminEmailRecipientInput"
+            type="email"
+            class="admin-email-input"
+            value="${escapeHtml(emailConfigState.recipient)}"
+            placeholder="${escapeHtml(ownerPlaceholder)}"
+          />
+          <button id="adminEmailSaveBtn" type="button" class="btn btn-secondary">Lưu email</button>
+          <button id="adminEmailTestBtn" type="button" class="btn btn-outline">📨 Gửi email thử</button>
+        </div>
+
+        <p id="adminEmailStatusMsg" class="admin-email-status ${emailNotifySupported ? (isOn ? "is-ok" : "") : "is-warn"}"></p>
+        <div id="adminEmailUpgradeRow" class="admin-email-upgrade-row${emailNotifySupported ? " hidden" : ""}">
+          <button id="adminEmailCopyGasBtn" type="button" class="btn btn-primary">📋 Sao chép mã Code.gs v4.2 (hỗ trợ gửi Email &amp; Thời lượng)</button>
+        </div>
+      </div>
+    `;
+
+    const statusEl = document.getElementById("adminEmailStatusMsg");
+    if (!emailNotifySupported) {
+      statusEl.textContent =
+        "⚠ Google Apps Script đang chạy bản cũ (chưa có hàm gửi email & ghi Thời lượng). Hãy bấm nút bên dưới để sao chép Code.gs v4.2, dán vào Apps Script -> Deploy -> New version (và cho phép quyền gửi email).";
+    } else if (isOn) {
+      statusEl.textContent = effective
+        ? `✓ Đang BẬT — Email sẽ gửi về: ${effective}`
+        : "✓ Đang BẬT — Sẽ gửi về email chủ Google Sheet khi có bài nộp mới.";
+    } else {
+      statusEl.textContent = "Đang TẮT — Sẽ chỉ lưu điểm vào Google Sheet mà không gửi email.";
+    }
+
+    const toggleEl = document.getElementById("adminEmailToggle");
+    const saveBtn = document.getElementById("adminEmailSaveBtn");
+    const testBtn = document.getElementById("adminEmailTestBtn");
+    const copyBtn = document.getElementById("adminEmailCopyGasBtn");
+
+    if (toggleEl) {
+      toggleEl.addEventListener("change", () => saveEmailConfig(toggleEl.checked, undefined));
+    }
+    if (saveBtn) {
+      saveBtn.addEventListener("click", () => {
+        const inputVal = (document.getElementById("adminEmailRecipientInput").value || "").trim();
+        if (inputVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inputVal)) {
+          statusEl.className = "admin-email-status is-err";
+          statusEl.textContent = "Địa chỉ email không hợp lệ. Vui lòng kiểm tra lại.";
+          return;
+        }
+        saveEmailConfig(Boolean(document.getElementById("adminEmailToggle").checked), inputVal);
+      });
+    }
+    if (testBtn) {
+      testBtn.addEventListener("click", () => sendTestEmail());
+    }
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(SHARED_GAS_V42_CODE);
+          statusEl.className = "admin-email-status is-ok";
+          statusEl.textContent =
+            "✓ Đã sao chép mã Code.gs v4.2! Vào Google Sheet -> Tiện ích mở rộng -> Apps Script -> dán đè -> Deploy -> Edit -> New version -> Deploy.";
+        } catch {
+          statusEl.className = "admin-email-status is-warn";
+          statusEl.textContent = "Không thể sao chép tự động. Vui lòng mở tệp google-apps-script/Code.gs trong mã nguồn.";
+        }
+      });
+    }
+  }
+
+  async function saveEmailConfig(enabled, recipientOverride) {
+    const baseUrl = getAppsScriptUrl();
+    const statusEl = document.getElementById("adminEmailStatusMsg");
+    const toggleEl = document.getElementById("adminEmailToggle");
+    const recipientVal =
+      recipientOverride !== undefined
+        ? recipientOverride
+        : ((document.getElementById("adminEmailRecipientInput") && document.getElementById("adminEmailRecipientInput").value) || emailConfigState.recipient).trim();
+
+    emailConfigState.enabled = Boolean(enabled);
+    emailConfigState.recipient = recipientVal;
+    saveCachedEmailConfig();
+
+    const pill = document.getElementById("adminEmailStatePill");
+    const swText = document.getElementById("adminEmailSwitchText");
+    if (pill) {
+      pill.className = `email-state-pill ${emailConfigState.enabled ? "is-on" : "is-off"}`;
+      pill.textContent = emailConfigState.enabled ? "Đang BẬT" : "Đang TẮT";
+    }
+    if (swText) {
+      swText.textContent = emailConfigState.enabled ? "Bật nhận email" : "Tắt nhận email";
+    }
+
+    if (!baseUrl || !activePasscode) {
+      if (statusEl) {
+        statusEl.className = "admin-email-status is-warn";
+        statusEl.textContent = "Chưa kết nối được máy chủ Apps Script để lưu cấu hình.";
+      }
+      return;
+    }
+
+    if (toggleEl) toggleEl.disabled = true;
+    if (statusEl) {
+      statusEl.className = "admin-email-status";
+      statusEl.textContent = "Đang lưu cài đặt thông báo email lên máy chủ...";
+    }
+
+    try {
+      const res = await fetch(baseUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "setEmailConfig",
+          passcode: activePasscode,
+          sheet: SHEET_NAME,
+          enabled: emailConfigState.enabled,
+          recipient: recipientVal
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "ok" && data.emailNotifySupported) {
+        emailNotifySupported = true;
+        if (data.emailConfig) {
+          emailConfigState = {
+            enabled: Boolean(data.emailConfig.enabled),
+            recipient: String(data.emailConfig.recipient || ""),
+            ownerEmail: String(data.emailConfig.ownerEmail || "")
+          };
+          saveCachedEmailConfig();
+        }
+        renderAdminEmailCard();
+      } else if (data && data.status === "unauthorized") {
+        const lockBtn = document.getElementById("lockAdminBtn");
+        if (lockBtn) lockBtn.click();
+      } else {
+        emailNotifySupported = false;
+        renderAdminEmailCard();
+      }
+    } catch {
+      if (statusEl) {
+        statusEl.className = "admin-email-status is-err";
+        statusEl.textContent = "Lỗi kết nối Google Sheets khi lưu cấu hình email.";
+      }
+    } finally {
+      const t = document.getElementById("adminEmailToggle");
+      if (t) t.disabled = false;
+    }
+  }
+
+  async function sendTestEmail() {
+    const baseUrl = getAppsScriptUrl();
+    const statusEl = document.getElementById("adminEmailStatusMsg");
+    const btn = document.getElementById("adminEmailTestBtn");
+    const recipientVal = ((document.getElementById("adminEmailRecipientInput") && document.getElementById("adminEmailRecipientInput").value) || "").trim();
+
+    if (!baseUrl || !activePasscode) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Đang gửi...";
+    }
+    if (statusEl) {
+      statusEl.className = "admin-email-status";
+      statusEl.textContent = "Đang gửi email kiểm tra qua Google Apps Script...";
+    }
+
+    try {
+      const res = await fetch(baseUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "testEmail",
+          passcode: activePasscode,
+          sheet: SHEET_NAME,
+          recipient: recipientVal
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "ok" && data.emailNotifySupported) {
+        statusEl.className = "admin-email-status is-ok";
+        statusEl.textContent = `✓ Đã gửi email thử thành công tới ${data.sentTo}! Hãy kiểm tra hộp thư đến (hoặc Spam).`;
+      } else if (data && data.status === "error" && data.message) {
+        statusEl.className = "admin-email-status is-err";
+        statusEl.textContent = `Không gửi được email: ${data.message}`;
+      } else {
+        emailNotifySupported = false;
+        renderAdminEmailCard();
+      }
+    } catch {
+      if (statusEl) {
+        statusEl.className = "admin-email-status is-err";
+        statusEl.textContent = "Không thể kết nối máy chủ Apps Script để gửi email thử.";
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "📨 Gửi email thử";
+      }
+    }
+  }
+
+  function onAdminUnlocked(passcode, cloudPayload) {
+    activePasscode = String(passcode || "");
+    if (cloudPayload && typeof cloudPayload === "object") {
+      applyCloudMetadata(cloudPayload);
+    }
+    renderAdminEmailCard();
+  }
+
+  function applyCloudMetadata(cloudPayload) {
+    if (!cloudPayload || typeof cloudPayload !== "object") return;
+    if (typeof cloudPayload.emailNotifySupported === "boolean") {
+      emailNotifySupported = cloudPayload.emailNotifySupported;
+    } else if (cloudPayload.results) {
+      // Payload from older Apps Script without emailNotifySupported flag
+      emailNotifySupported = false;
+    }
+    if (cloudPayload.emailConfig && typeof cloudPayload.emailConfig === "object") {
+      emailConfigState = {
+        enabled: typeof cloudPayload.emailConfig.enabled === "boolean" ? cloudPayload.emailConfig.enabled : true,
+        recipient: String(cloudPayload.emailConfig.recipient || ""),
+        ownerEmail: String(cloudPayload.emailConfig.ownerEmail || "")
+      };
+      saveCachedEmailConfig();
+    }
+    if (activePasscode) {
+      renderAdminEmailCard();
+    }
+  }
+
+  function onAdminLocked() {
+    activePasscode = "";
+    const slot = document.getElementById("adminEmailNotifySlot");
+    if (slot) slot.innerHTML = "";
+  }
+
+  // Wipe slot automatically if #adminDashboard becomes hidden
+  const adminDashboard = document.getElementById("adminDashboard");
+  if (adminDashboard) {
+    const obs = new MutationObserver(() => {
+      if (adminDashboard.classList.contains("hidden")) {
+        onAdminLocked();
+      }
+    });
+    obs.observe(adminDashboard, { attributes: true, attributeFilter: ["class"] });
+  }
+
+  window.TOEIC_SHARED_GAS_CODE = SHARED_GAS_V42_CODE;
+  window.ToeicExamFeatures = {
+    formatDuration,
+    formatDurationCompact,
+    ensureStudent,
+    isStarted,
+    startTimer,
+    getElapsedSeconds,
+    clearTimer,
+    clearAllTimers,
+    syncStartGate,
+    buildQuestionDetails,
+    onAdminUnlocked,
+    applyCloudMetadata,
+    onAdminLocked
+  };
+})();

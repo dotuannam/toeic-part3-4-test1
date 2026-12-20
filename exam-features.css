@@ -1,0 +1,266 @@
+/* ==========================================================================
+   Exam Start Gate (Hidden Timer Trigger) + Admin Email Notification Toggle
+   ========================================================================== */
+
+/* Hide test content behind #testStartGate until student clicks "Bắt đầu làm bài" */
+#testTab.awaiting-start > :not(.test-selector-card):not(#testStartGate) {
+  display: none !important;
+}
+
+.test-start-gate {
+  margin: 18px auto 32px;
+  max-width: 640px;
+}
+
+.start-gate-card {
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 16px;
+  padding: 34px 28px;
+  text-align: center;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+.start-gate-badge {
+  display: inline-block;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 5px 14px;
+  border-radius: 999px;
+  margin-bottom: 14px;
+  text-transform: uppercase;
+}
+
+.start-gate-card h2 {
+  margin: 0 0 10px;
+  font-size: 1.55rem;
+  color: #0f172a;
+}
+
+.start-gate-sub {
+  margin: 0 auto 20px;
+  max-width: 500px;
+  color: #475569;
+  font-size: 0.96rem;
+  line-height: 1.6;
+}
+
+.start-gate-meta {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.start-gate-chip {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.start-gate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  padding: 14px 32px;
+  font-size: 1.06rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.28);
+  transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.start-gate-btn:hover {
+  background: #1d4ed8;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.34);
+}
+
+/* ==========================================================================
+   Admin Email Notification Card
+   ========================================================================== */
+
+.admin-email-card {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 20px;
+}
+
+.admin-email-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.admin-email-title-wrap {
+  flex: 1;
+  min-width: 240px;
+}
+
+.admin-email-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.admin-email-title-row h3 {
+  margin: 0;
+  font-size: 1.03rem;
+  color: #0f172a;
+}
+
+.email-state-pill {
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.email-state-pill.is-on {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.email-state-pill.is-off {
+  background: #e2e8f0;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.admin-email-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #475569;
+}
+
+/* Toggle Switch Control */
+.email-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  padding: 7px 14px 7px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: #0f172a;
+}
+
+.email-switch-input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.email-switch-slider {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  background: #cbd5e1;
+  border-radius: 999px;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+}
+
+.email-switch-slider::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.email-switch-input:checked + .email-switch-slider {
+  background: #16a34a;
+}
+
+.email-switch-input:checked + .email-switch-slider::after {
+  transform: translateX(20px);
+}
+
+.email-switch-input:disabled + .email-switch-slider {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.admin-email-config-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.admin-email-config-row label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.admin-email-input {
+  flex: 1;
+  min-width: 220px;
+  padding: 7px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 0.9rem;
+}
+
+.admin-email-status {
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.admin-email-status.is-ok {
+  color: #15803d;
+}
+
+.admin-email-status.is-warn {
+  color: #b45309;
+}
+
+.admin-email-status.is-err {
+  color: #dc2626;
+}
+
+.admin-email-upgrade-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
