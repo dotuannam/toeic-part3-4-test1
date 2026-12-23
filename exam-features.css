@@ -264,3 +264,98 @@
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* ==========================================================================
+   Admin Listening Audio Links Card
+   ========================================================================== */
+
+.admin-audio-card {
+  background: #f8fafc;
+  border: 1.5px solid #bae6fd;
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 20px;
+}
+
+.admin-audio-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.admin-audio-header h3 {
+  margin: 0 0 4px;
+  font-size: 1.03rem;
+  color: #0f172a;
+}
+
+.admin-audio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-audio-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 240px) minmax(200px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+@media (max-width: 780px) {
+  .admin-audio-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-audio-label {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: #1e3a8a;
+}
+
+.admin-audio-input {
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  background: #ffffff;
+}
+
+.admin-audio-input:focus {
+  outline: 2px solid #bfdbfe;
+  border-color: #2563eb;
+}
+
+.admin-audio-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-audio-status {
+  margin: 10px 0 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.admin-audio-status.is-ok {
+  color: #15803d;
+}
+
+.admin-audio-status.is-warn {
+  color: #b45309;
+}
+
+.admin-audio-status.is-err {
+  color: #dc2626;
+}

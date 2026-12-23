@@ -260,11 +260,14 @@ function doPost(e) {
   const SHEET_NAME = CFG.SHEET_NAME || document.title || "TOEIC_Test";
   const STORAGE_KEY_TIMERS = `toeic_hidden_timers_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const STORAGE_KEY_EMAIL_CACHE = `toeic_email_cfg_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const STORAGE_KEY_AUDIO_CACHE = `toeic_audio_links_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const AUDIO_CONFIG_KEY = `audio_links::${SHEET_NAME}`;
 
   // Admin passcode is strictly kept in private closure memory during active unlocked session and wiped on lock
   let activePasscode = "";
   let emailNotifySupported = true;
   let emailConfigState = loadCachedEmailConfig();
+  let audioLinksState = loadCachedAudioLinks();
   let timerState = loadTimerState();
   let activeStartHandler = null;
 
@@ -461,7 +464,14 @@ function doPost(e) {
 
   // ---------- Admin Email Notification UI ----------
   function getAppsScriptUrl() {
+    if (CFG.SYNC_URL_STORAGE_KEY) {
+      const customVal = localStorage.getItem(CFG.SYNC_URL_STORAGE_KEY);
+      if (customVal) return customVal;
+    }
     const lsKeys = [
+      "ybm2026_part12_apps_script_url",
+      "ybm2026_part5_apps_script_url",
+      "toeic_part6_practice_apps_script_url",
       "toeic_part7_apps_script_url",
       "toeic_part5_hk3_test1_apps_script_url",
       "ets2026_part5_apps_script_url",
@@ -476,9 +486,246 @@ function doPost(e) {
     return CFG.APPS_SCRIPT_URL || "";
   }
 
-  function renderAdminEmailCard() {
+  function ensureSlotWrappers() {
     const slot = document.getElementById("adminEmailNotifySlot");
-    if (!slot) return;
+    if (!slot) return { emailWrap: null, audioWrap: null };
+    let emailWrap = document.getElementById("efEmailSlotWrap");
+    let audioWrap = document.getElementById("efAudioSlotWrap");
+    if (!emailWrap || !audioWrap) {
+      slot.innerHTML = `<div id="efEmailSlotWrap"></div><div id="efAudioSlotWrap"></div>`;
+      emailWrap = document.getElementById("efEmailSlotWrap");
+      audioWrap = document.getElementById("efAudioSlotWrap");
+    }
+    return { emailWrap, audioWrap };
+  }
+
+  function isListeningApp() {
+    const qEnd = Number(CFG.QUESTION_END || 0);
+    if (qEnd > 0 && qEnd <= 100) return true;
+    if (Array.isArray(window.TEST_PARTS) && window.TEST_PARTS.some((p) => /^part[1234]$/i.test(String(p.id || "")))) {
+      return true;
+    }
+    if (
+      Array.isArray(window.ALL_TESTS) &&
+      window.ALL_TESTS[0] &&
+      Array.isArray(window.ALL_TESTS[0].parts) &&
+      window.ALL_TESTS[0].parts.some((p) => /^part[1234]$/i.test(String(p.id || "")))
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function getAudioTestEntries() {
+    if (Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0) {
+      return window.ALL_TESTS.map((t) => ({ id: t.id, label: t.adminTitle || t.title }));
+    }
+    return [{ id: "default", label: CFG.TEST_TITLE || CFG.APP_TITLE || document.title || "Bài thi Listening" }];
+  }
+
+  function loadCachedAudioLinks() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_AUDIO_CACHE) || "null");
+      if (raw && typeof raw === "object") return { ...raw };
+    } catch {
+      // Ignore
+    }
+    return {};
+  }
+
+  function saveCachedAudioLinks() {
+    try {
+      localStorage.setItem(STORAGE_KEY_AUDIO_CACHE, JSON.stringify(audioLinksState));
+    } catch {
+      // Ignore quota
+    }
+  }
+
+  async function loadCloudAudioLinks() {
+    if (!isListeningApp() || !activePasscode) return;
+    const baseUrl = getAppsScriptUrl();
+    if (!baseUrl) return;
+    try {
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${baseUrl}${sep}action=getConfig&key=${encodeURIComponent(AUDIO_CONFIG_KEY)}&_t=${Date.now()}`);
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "ok" && data.value && typeof data.value === "object") {
+        audioLinksState = { ...audioLinksState, ...data.value };
+        saveCachedAudioLinks();
+        if (activePasscode) renderAdminAudioCard();
+      }
+    } catch {
+      // Offline -> keep cached audio links
+    }
+  }
+
+  async function saveAudioLinksToCloud(labelDesc) {
+    saveCachedAudioLinks();
+    const statusEl = document.getElementById("adminAudioStatusMsg");
+    const baseUrl = getAppsScriptUrl();
+    if (!baseUrl || !activePasscode) {
+      if (statusEl) {
+        statusEl.className = "admin-audio-status is-warn";
+        statusEl.textContent = "Đã lưu tạm cục bộ (chưa kết nối được Google Sheets).";
+      }
+      return;
+    }
+    if (statusEl) {
+      statusEl.className = "admin-audio-status";
+      statusEl.textContent = `Đang lưu ${labelDesc || "link file nghe"} lên Google Sheets...`;
+    }
+    try {
+      const res = await fetch(baseUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "setConfig",
+          passcode: activePasscode,
+          key: AUDIO_CONFIG_KEY,
+          value: audioLinksState
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "unauthorized") {
+        const lockBtn = document.getElementById("lockAdminBtn");
+        if (lockBtn) lockBtn.click();
+        return;
+      }
+      if (data && data.status === "ok") {
+        if (statusEl) {
+          statusEl.className = "admin-audio-status is-ok";
+          statusEl.textContent = `✓ Đã lưu & đồng bộ ${labelDesc || "link file nghe"} lên Google Sheets!`;
+        }
+      } else if (statusEl) {
+        statusEl.className = "admin-audio-status is-warn";
+        statusEl.textContent = "Đã lưu cục bộ (máy chủ chưa hỗ trợ đồng bộ cấu hình).";
+      }
+    } catch {
+      if (statusEl) {
+        statusEl.className = "admin-audio-status is-err";
+        statusEl.textContent = "Lỗi kết nối Google Sheets khi lưu link file nghe.";
+      }
+    }
+  }
+
+  function renderAdminAudioCard() {
+    if (!isListeningApp() || !activePasscode) return;
+    const { audioWrap } = ensureSlotWrappers();
+    if (!audioWrap) return;
+
+    const entries = getAudioTestEntries();
+    const rowsHtml = entries
+      .map((ent) => {
+        const val = audioLinksState[ent.id] || "";
+        return `
+          <div class="admin-audio-row" data-audio-row="${escapeHtml(ent.id)}">
+            <span class="admin-audio-label">${escapeHtml(ent.label)}</span>
+            <input
+              type="url"
+              class="admin-audio-input"
+              data-audio-input="${escapeHtml(ent.id)}"
+              value="${escapeHtml(val)}"
+              placeholder="Dán link file nghe cho ${escapeHtml(ent.label)} (Google Drive / MP3 / ...)"
+            />
+            <div class="admin-audio-actions">
+              <button type="button" class="btn btn-secondary btn-sm admin-audio-save-btn" data-audio-id="${escapeHtml(ent.id)}">💾 Lưu</button>
+              <button type="button" class="btn btn-outline btn-sm admin-audio-copy-btn" data-audio-id="${escapeHtml(ent.id)}">📋 Copy link</button>
+              <button type="button" class="btn btn-outline btn-sm admin-audio-open-btn" data-audio-id="${escapeHtml(ent.id)}" title="Mở link nghe ở tab mới">↗ Mở</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    audioWrap.innerHTML = `
+      <div id="adminAudioLinksCard" class="admin-audio-card">
+        <div class="admin-audio-header">
+          <div>
+            <h3>🎧 Link File Nghe (Listening Audio Links)</h3>
+            <p class="admin-email-desc">
+              Lưu trữ và sao chép nhanh đường dẫn file nghe cho từng bài thi Listening (chỉ hiển thị trong Admin, đồng bộ qua Google Sheets).
+            </p>
+          </div>
+          ${entries.length > 1 ? `<button id="adminAudioSaveAllBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu tất cả link nghe</button>` : ""}
+        </div>
+        <div class="admin-audio-list">${rowsHtml}</div>
+        <p id="adminAudioStatusMsg" class="admin-audio-status"></p>
+      </div>
+    `;
+
+    const statusEl = document.getElementById("adminAudioStatusMsg");
+
+    audioWrap.querySelectorAll(".admin-audio-save-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.audioId;
+        const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
+        const ent = entries.find((e) => e.id === id);
+        audioLinksState[id] = inp ? inp.value.trim() : "";
+        saveAudioLinksToCloud(ent ? ent.label : id);
+      });
+    });
+
+    audioWrap.querySelectorAll(".admin-audio-copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.audioId;
+        const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
+        const val = inp ? inp.value.trim() : "";
+        if (!val) {
+          if (statusEl) {
+            statusEl.className = "admin-audio-status is-warn";
+            statusEl.textContent = "Ô link file nghe đang trống. Hãy dán link trước khi copy.";
+          }
+          if (inp) inp.focus();
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(val);
+          const orig = btn.textContent;
+          btn.textContent = "✓ Đã copy!";
+          setTimeout(() => {
+            btn.textContent = orig;
+          }, 1600);
+          if (statusEl) {
+            statusEl.className = "admin-audio-status is-ok";
+            statusEl.textContent = `✓ Đã copy link file nghe: ${val}`;
+          }
+        } catch {
+          prompt("Sao chép link file nghe:", val);
+        }
+      });
+    });
+
+    audioWrap.querySelectorAll(".admin-audio-open-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.audioId;
+        const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
+        const val = inp ? inp.value.trim() : "";
+        if (!val) {
+          if (statusEl) {
+            statusEl.className = "admin-audio-status is-warn";
+            statusEl.textContent = "Chưa có link file nghe để mở.";
+          }
+          return;
+        }
+        window.open(val, "_blank", "noopener,noreferrer");
+      });
+    });
+
+    const saveAllBtn = document.getElementById("adminAudioSaveAllBtn");
+    if (saveAllBtn) {
+      saveAllBtn.addEventListener("click", () => {
+        audioWrap.querySelectorAll(".admin-audio-input").forEach((inp) => {
+          const id = inp.dataset.audioInput;
+          if (id) audioLinksState[id] = inp.value.trim();
+        });
+        saveAudioLinksToCloud("toàn bộ link file nghe");
+      });
+    }
+  }
+
+  function renderAdminEmailCard() {
+    const { emailWrap } = ensureSlotWrappers();
+    if (!emailWrap) return;
 
     const isOn = Boolean(emailConfigState.enabled);
     const effective = emailConfigState.recipient || emailConfigState.ownerEmail;
@@ -486,7 +733,7 @@ function doPost(e) {
       ? `Mặc định: ${emailConfigState.ownerEmail}`
       : "Mặc định: Email chủ Google Sheet";
 
-    slot.innerHTML = `
+    emailWrap.innerHTML = `
       <div id="adminEmailNotifyCard" class="admin-email-card">
         <div class="admin-email-header">
           <div class="admin-email-title-wrap">
@@ -712,6 +959,10 @@ function doPost(e) {
       applyCloudMetadata(cloudPayload);
     }
     renderAdminEmailCard();
+    if (isListeningApp()) {
+      renderAdminAudioCard();
+      loadCloudAudioLinks();
+    }
   }
 
   function applyCloudMetadata(cloudPayload) {
