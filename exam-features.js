@@ -268,6 +268,7 @@ function doPost(e) {
   let emailNotifySupported = true;
   let emailConfigState = loadCachedEmailConfig();
   let audioLinksState = loadCachedAudioLinks();
+  let lastAudioFetchAt = 0;
   let timerState = loadTimerState();
   let activeStartHandler = null;
 
@@ -398,6 +399,7 @@ function doPost(e) {
       testTab.classList.remove("awaiting-start");
       gate.classList.add("hidden");
       activeStartHandler = null;
+      if (isListeningApp()) renderStudentAudioBanner();
       return;
     }
 
@@ -433,6 +435,7 @@ function doPost(e) {
 
     gate.classList.remove("hidden");
     testTab.classList.add("awaiting-start");
+    if (isListeningApp()) renderStudentAudioBanner();
   }
 
   // ---------- Question Breakdown Builder ----------
@@ -523,6 +526,118 @@ function doPost(e) {
     return [{ id: "default", label: CFG.TEST_TITLE || CFG.APP_TITLE || document.title || "Bài thi Listening" }];
   }
 
+  function normalizeAudioUrl(raw) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+    if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return "";
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && trimmed.includes(".")) {
+      return `https://${trimmed}`;
+    }
+    return "";
+  }
+
+  function isDirectAudioUrl(url) {
+    return /\.(mp3|wav|m4a|ogg|aac|opus)(\?.*|#.*)?$/i.test(String(url || ""));
+  }
+
+  function getCurrentAudioTestEntry() {
+    if (Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0) {
+      const activeChip = document.querySelector("#testSelectorBar .test-chip.active");
+      if (activeChip && activeChip.id) {
+        const m = activeChip.id.match(/^select-(.+)$/);
+        if (m) {
+          const found = window.ALL_TESTS.find((t) => t.id === m[1]);
+          if (found) return { id: found.id, label: found.title };
+        }
+      }
+      const badgeEl = document.getElementById("activeTestBadge");
+      const badgeText = badgeEl ? badgeEl.textContent.trim() : "";
+      if (badgeText) {
+        const foundByTitle = window.ALL_TESTS.find((t) => t.title === badgeText);
+        if (foundByTitle) return { id: foundByTitle.id, label: foundByTitle.title };
+      }
+      return { id: window.ALL_TESTS[0].id, label: window.ALL_TESTS[0].title };
+    }
+    return { id: "default", label: CFG.TEST_TITLE || CFG.APP_TITLE || document.title || "Bài thi Listening" };
+  }
+
+  function ensureStudentAudioBannerEl() {
+    let el = document.getElementById("studentAudioBanner");
+    if (el) return el;
+    const testTab = document.getElementById("testTab");
+    if (!testTab) return null;
+    el = document.createElement("div");
+    el.id = "studentAudioBanner";
+    el.className = "student-audio-banner hidden";
+    const gate = document.getElementById("testStartGate");
+    if (gate && gate.parentElement === testTab) {
+      gate.insertAdjacentElement("afterend", el);
+    } else {
+      testTab.prepend(el);
+    }
+    return el;
+  }
+
+  function renderStudentAudioBanner() {
+    if (!isListeningApp()) return;
+    const bannerEl = ensureStudentAudioBannerEl();
+    if (!bannerEl) return;
+
+    const entry = getCurrentAudioTestEntry();
+    const isMultiTest = Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0;
+    const safeUrl = normalizeAudioUrl(audioLinksState[entry.id] || "");
+
+    if (!safeUrl) {
+      bannerEl.innerHTML = "";
+      bannerEl.classList.add("hidden");
+      return;
+    }
+
+    const titleText = isMultiTest ? `🎧 File nghe — ${entry.label}` : "🎧 File nghe";
+    const playerHtml = isDirectAudioUrl(safeUrl)
+      ? `<audio class="student-audio-player" controls preload="none" src="${escapeHtml(safeUrl)}"></audio>`
+      : "";
+
+    bannerEl.innerHTML = `
+      <div class="student-audio-main">
+        <div class="student-audio-info">
+          <div class="student-audio-title">${escapeHtml(titleText)}</div>
+          <a class="student-audio-link" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(safeUrl)}">${escapeHtml(safeUrl)}</a>
+        </div>
+        <div class="student-audio-actions">
+          <a class="btn btn-primary btn-sm student-audio-open-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">▶ Mở file nghe</a>
+          <button type="button" class="btn btn-outline btn-sm student-audio-copy-btn">📋 Copy link</button>
+        </div>
+      </div>
+      ${playerHtml}
+      <p class="student-audio-copy-feedback hidden"></p>
+    `;
+    bannerEl.classList.remove("hidden");
+
+    const copyBtn = bannerEl.querySelector(".student-audio-copy-btn");
+    const feedbackEl = bannerEl.querySelector(".student-audio-copy-feedback");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(safeUrl);
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = "✓ Đã copy!";
+          if (feedbackEl) {
+            feedbackEl.textContent = "✓ Đã sao chép link file nghe!";
+            feedbackEl.classList.remove("hidden");
+          }
+          setTimeout(() => {
+            copyBtn.textContent = orig;
+            if (feedbackEl) feedbackEl.classList.add("hidden");
+          }, 1800);
+        } catch {
+          prompt("Sao chép link file nghe:", safeUrl);
+        }
+      });
+    }
+  }
+
   function loadCachedAudioLinks() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_AUDIO_CACHE) || "null");
@@ -542,16 +657,20 @@ function doPost(e) {
   }
 
   async function loadCloudAudioLinks() {
-    if (!isListeningApp() || !activePasscode) return;
+    if (!isListeningApp()) return;
     const baseUrl = getAppsScriptUrl();
     if (!baseUrl) return;
+    lastAudioFetchAt = Date.now();
     try {
       const sep = baseUrl.includes("?") ? "&" : "?";
       const res = await fetch(`${baseUrl}${sep}action=getConfig&key=${encodeURIComponent(AUDIO_CONFIG_KEY)}&_t=${Date.now()}`);
       const data = await res.json().catch(() => null);
-      if (data && data.status === "ok" && data.value && typeof data.value === "object") {
-        audioLinksState = { ...audioLinksState, ...data.value };
-        saveCachedAudioLinks();
+      if (data && data.status === "ok") {
+        if (data.value && typeof data.value === "object") {
+          audioLinksState = { ...data.value };
+          saveCachedAudioLinks();
+        }
+        renderStudentAudioBanner();
         if (activePasscode) renderAdminAudioCard();
       }
     } catch {
@@ -561,6 +680,7 @@ function doPost(e) {
 
   async function saveAudioLinksToCloud(labelDesc) {
     saveCachedAudioLinks();
+    renderStudentAudioBanner();
     const statusEl = document.getElementById("adminAudioStatusMsg");
     const baseUrl = getAppsScriptUrl();
     if (!baseUrl || !activePasscode) {
@@ -592,6 +712,7 @@ function doPost(e) {
         return;
       }
       if (data && data.status === "ok") {
+        renderStudentAudioBanner();
         if (statusEl) {
           statusEl.className = "admin-audio-status is-ok";
           statusEl.textContent = `✓ Đã lưu & đồng bộ ${labelDesc || "link file nghe"} lên Google Sheets!`;
@@ -643,7 +764,7 @@ function doPost(e) {
           <div>
             <h3>🎧 Link File Nghe (Listening Audio Links)</h3>
             <p class="admin-email-desc">
-              Lưu trữ và sao chép nhanh đường dẫn file nghe cho từng bài thi Listening (chỉ hiển thị trong Admin, đồng bộ qua Google Sheets).
+              Lưu trữ và sao chép nhanh đường dẫn file nghe cho từng bài thi Listening (đồng bộ qua Google Sheets và tự động hiển thị trên giao diện làm bài của học viên).
             </p>
           </div>
           ${entries.length > 1 ? `<button id="adminAudioSaveAllBtn" type="button" class="btn btn-primary btn-sm">💾 Lưu tất cả link nghe</button>` : ""}
@@ -699,11 +820,11 @@ function doPost(e) {
       btn.addEventListener("click", () => {
         const id = btn.dataset.audioId;
         const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
-        const val = inp ? inp.value.trim() : "";
+        const val = normalizeAudioUrl(inp ? inp.value.trim() : "");
         if (!val) {
           if (statusEl) {
             statusEl.className = "admin-audio-status is-warn";
-            statusEl.textContent = "Chưa có link file nghe để mở.";
+            statusEl.textContent = "Link file nghe chưa hợp lệ hoặc đang trống.";
           }
           return;
         }
@@ -1003,6 +1124,38 @@ function doPost(e) {
     obs.observe(adminDashboard, { attributes: true, attributeFilter: ["class"] });
   }
 
+  if (isListeningApp()) {
+    renderStudentAudioBanner();
+    loadCloudAudioLinks();
+
+    const selectorBar = document.getElementById("testSelectorBar");
+    if (selectorBar) {
+      const selObs = new MutationObserver(() => renderStudentAudioBanner());
+      selObs.observe(selectorBar, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
+
+    const activeBadgeEl = document.getElementById("activeTestBadge");
+    if (activeBadgeEl) {
+      const badgeObs = new MutationObserver(() => renderStudentAudioBanner());
+      badgeObs.observe(activeBadgeEl, { childList: true, characterData: true, subtree: true });
+    }
+
+    const refreshStudentBtn = document.getElementById("refreshUnlockStudentBtn");
+    if (refreshStudentBtn) {
+      refreshStudentBtn.addEventListener("click", () => loadCloudAudioLinks());
+    }
+
+    const tabTestBtn = document.getElementById("tabTestBtn");
+    if (tabTestBtn) {
+      tabTestBtn.addEventListener("click", () => {
+        renderStudentAudioBanner();
+        if (Date.now() - lastAudioFetchAt > 5000) {
+          loadCloudAudioLinks();
+        }
+      });
+    }
+  }
+
   window.TOEIC_SHARED_GAS_CODE = SHARED_GAS_V42_CODE;
   window.ToeicExamFeatures = {
     formatDuration,
@@ -1015,6 +1168,8 @@ function doPost(e) {
     clearAllTimers,
     syncStartGate,
     buildQuestionDetails,
+    renderStudentAudioBanner,
+    loadCloudAudioLinks,
     onAdminUnlocked,
     applyCloudMetadata,
     onAdminLocked

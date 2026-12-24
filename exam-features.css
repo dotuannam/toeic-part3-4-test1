@@ -3,7 +3,7 @@
    ========================================================================== */
 
 /* Hide test content behind #testStartGate until student clicks "Bắt đầu làm bài" */
-#testTab.awaiting-start > :not(.test-selector-card):not(#testStartGate) {
+#testTab.awaiting-start > :not(.test-selector-card):not(#testStartGate):not(#studentAudioBanner) {
   display: none !important;
 }
 
@@ -358,4 +358,74 @@
 
 .admin-audio-status.is-err {
   color: #dc2626;
+}
+
+/* ==========================================================================
+   Student Listening Audio Banner
+   ========================================================================== */
+
+.student-audio-banner.hidden {
+  display: none !important;
+}
+
+.student-audio-banner {
+  background: linear-gradient(135deg, #eff6ff 0%, #f0f9ff 100%);
+  border: 1.5px solid #93c5fd;
+  border-radius: 12px;
+  padding: 14px 18px;
+  margin: 12px 0 16px;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+}
+
+.student-audio-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.student-audio-info {
+  flex: 1;
+  min-width: 220px;
+}
+
+.student-audio-title {
+  font-weight: 800;
+  font-size: 0.96rem;
+  color: #1e3a8a;
+  margin-bottom: 4px;
+}
+
+.student-audio-link {
+  display: inline-block;
+  max-width: 100%;
+  font-size: 0.86rem;
+  color: #1d4ed8;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.student-audio-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.student-audio-open-btn {
+  text-decoration: none;
+}
+
+.student-audio-player {
+  width: 100%;
+  margin-top: 10px;
+  height: 38px;
+}
+
+.student-audio-copy-feedback {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #15803d;
 }
