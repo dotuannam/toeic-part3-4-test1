@@ -262,6 +262,10 @@ function doPost(e) {
   const STORAGE_KEY_EMAIL_CACHE = `toeic_email_cfg_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const STORAGE_KEY_AUDIO_CACHE = `toeic_audio_links_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const AUDIO_CONFIG_KEY = `audio_links::${SHEET_NAME}`;
+  const GRADING_CONFIG_KEY = CFG.GRADING_CONFIG_KEY || "";
+  const DEFAULT_GRADING_MODE = CFG.DEFAULT_GRADING_MODE || "show_answers";
+  const VALID_GRADING_MODES = new Set(["show_answers", "right_wrong_only", "score_only"]);
+  const STORAGE_KEY_GRADING_CACHE = `toeic_ef_grading_cache_v1_${String(SHEET_NAME).replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   // Admin passcode is strictly kept in private closure memory during active unlocked session and wiped on lock
   let activePasscode = "";
@@ -269,6 +273,8 @@ function doPost(e) {
   let emailConfigState = loadCachedEmailConfig();
   let audioLinksState = loadCachedAudioLinks();
   let lastAudioFetchAt = 0;
+  let gradingModesState = loadCachedGradingModes();
+  const gradingListeners = [];
   let timerState = loadTimerState();
   let activeStartHandler = null;
 
@@ -579,6 +585,13 @@ function doPost(e) {
     return el;
   }
 
+  function getAudioLinkForId(id) {
+    const direct = audioLinksState[id];
+    if (direct) return direct;
+    if (id === "test1" && audioLinksState.default) return audioLinksState.default;
+    return "";
+  }
+
   function renderStudentAudioBanner() {
     if (!isListeningApp()) return;
     const bannerEl = ensureStudentAudioBannerEl();
@@ -586,7 +599,7 @@ function doPost(e) {
 
     const entry = getCurrentAudioTestEntry();
     const isMultiTest = Array.isArray(window.ALL_TESTS) && window.ALL_TESTS.length > 0;
-    const safeUrl = normalizeAudioUrl(audioLinksState[entry.id] || "");
+    const safeUrl = normalizeAudioUrl(getAudioLinkForId(entry.id));
 
     if (!safeUrl) {
       bannerEl.innerHTML = "";
@@ -653,6 +666,61 @@ function doPost(e) {
       localStorage.setItem(STORAGE_KEY_AUDIO_CACHE, JSON.stringify(audioLinksState));
     } catch {
       // Ignore quota
+    }
+  }
+
+  function loadCachedGradingModes() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_GRADING_CACHE) || "null");
+      if (raw && typeof raw === "object") return { ...raw };
+    } catch {
+      // Ignore
+    }
+    return {};
+  }
+
+  function saveCachedGradingModes() {
+    try {
+      localStorage.setItem(STORAGE_KEY_GRADING_CACHE, JSON.stringify(gradingModesState));
+    } catch {
+      // Ignore quota
+    }
+  }
+
+  function getGradingMode(testId) {
+    const id = String(testId || "default").trim() || "default";
+    let mode = gradingModesState[id];
+    if (!mode && id === "test1") mode = gradingModesState.default;
+    if (!mode && id === "default") mode = gradingModesState.test1;
+    if (VALID_GRADING_MODES.has(mode)) return mode;
+    return VALID_GRADING_MODES.has(DEFAULT_GRADING_MODE) ? DEFAULT_GRADING_MODE : "show_answers";
+  }
+
+  function onGradingModesUpdated(cb) {
+    if (typeof cb === "function") gradingListeners.push(cb);
+  }
+
+  async function loadCloudGradingModes() {
+    if (!GRADING_CONFIG_KEY) return;
+    const baseUrl = getAppsScriptUrl();
+    if (!baseUrl) return;
+    try {
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${baseUrl}${sep}action=getConfig&key=${encodeURIComponent(GRADING_CONFIG_KEY)}&_t=${Date.now()}`);
+      const data = await res.json().catch(() => null);
+      if (data && data.status === "ok" && data.value && typeof data.value === "object") {
+        gradingModesState = { ...data.value };
+        saveCachedGradingModes();
+        gradingListeners.forEach((cb) => {
+          try {
+            cb(gradingModesState);
+          } catch {
+            // Ignore listener errors
+          }
+        });
+      }
+    } catch {
+      // Offline -> keep cached grading modes
     }
   }
 
@@ -737,7 +805,7 @@ function doPost(e) {
     const entries = getAudioTestEntries();
     const rowsHtml = entries
       .map((ent) => {
-        const val = audioLinksState[ent.id] || "";
+        const val = getAudioLinkForId(ent.id);
         return `
           <div class="admin-audio-row" data-audio-row="${escapeHtml(ent.id)}">
             <span class="admin-audio-label">${escapeHtml(ent.label)}</span>
@@ -782,6 +850,7 @@ function doPost(e) {
         const inp = audioWrap.querySelector(`.admin-audio-input[data-audio-input="${id}"]`);
         const ent = entries.find((e) => e.id === id);
         audioLinksState[id] = inp ? inp.value.trim() : "";
+        if (id === "test1") delete audioLinksState.default;
         saveAudioLinksToCloud(ent ? ent.label : id);
       });
     });
@@ -837,7 +906,10 @@ function doPost(e) {
       saveAllBtn.addEventListener("click", () => {
         audioWrap.querySelectorAll(".admin-audio-input").forEach((inp) => {
           const id = inp.dataset.audioInput;
-          if (id) audioLinksState[id] = inp.value.trim();
+          if (id) {
+            audioLinksState[id] = inp.value.trim();
+            if (id === "test1") delete audioLinksState.default;
+          }
         });
         saveAudioLinksToCloud("toàn bộ link file nghe");
       });
@@ -1156,6 +1228,10 @@ function doPost(e) {
     }
   }
 
+  if (GRADING_CONFIG_KEY) {
+    loadCloudGradingModes();
+  }
+
   window.TOEIC_SHARED_GAS_CODE = SHARED_GAS_V42_CODE;
   window.ToeicExamFeatures = {
     formatDuration,
@@ -1170,6 +1246,9 @@ function doPost(e) {
     buildQuestionDetails,
     renderStudentAudioBanner,
     loadCloudAudioLinks,
+    getGradingMode,
+    loadCloudGradingModes,
+    onGradingModesUpdated,
     onAdminUnlocked,
     applyCloudMetadata,
     onAdminLocked

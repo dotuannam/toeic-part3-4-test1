@@ -13,6 +13,8 @@ window.APP_CONFIG = {
   PART4_COUNT: 30,
   SHEET_NAME: "650_Mini test Part 3-4_Test 1_69Qs",
   CONFIG_KEY: "ets2026_part34_unlocked_tests",
+  GRADING_CONFIG_KEY: "ets2026_part34_grading_modes",
+  DEFAULT_GRADING_MODE: "show_answers",
   DEFAULT_UNLOCKED: ["test1"],
   APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbzTyp0NFa1SbLwz_fSdT4-XnjBzO9A5npU2dApcTuYHIIpxskJ97TYLcTgFTyr2-yiC/exec"
 };

@@ -299,6 +299,7 @@ function doPost(e) {
         }
         renderTestSelector();
         if (adminUnlocked) renderAdminUnlockManager();
+        if (EF && EF.loadCloudGradingModes) EF.loadCloudGradingModes();
         return true;
       } else {
         cloudConfigSupported = false;
@@ -799,11 +800,12 @@ function doPost(e) {
     });
   }
 
-  // Reveals green/red right/wrong AND exact correct answer (A/B/C/D) AFTER submitting that part
+  // Applies grading review UI according to cloud grading mode (show_answers | right_wrong_only | score_only)
   function applyPartAnswerKeyReview(test, partId, chosenAnswers) {
     const startQ = partId === "part3" ? P3_START : P4_START;
     const endQ = partId === "part3" ? P3_END : P4_END;
     const keyMap = test.answerKey;
+    const mode = EF && EF.getGradingMode ? EF.getGradingMode(test.id) : "show_answers";
 
     for (let n = startQ; n <= endQ; n++) {
       const correct = keyMap[String(n)];
@@ -815,37 +817,57 @@ function doPost(e) {
         const lbl = $(`opt-${n}-${L}`);
         if (lbl) {
           lbl.classList.add("locked");
-          lbl.classList.remove("correct-answer", "wrong-selected");
+          lbl.classList.remove("correct-answer", "wrong-selected", "chosen-correct", "chosen-wrong");
         }
       });
 
       const qEl = $(`question-${n}`);
-      if (qEl) {
-        qEl.classList.remove("is-correct", "is-wrong");
-        qEl.classList.add(ok ? "is-correct" : "is-wrong");
-      }
+      if (qEl) qEl.classList.remove("is-correct", "is-wrong");
 
       const pill = $(`pill-${n}`);
-      if (pill) {
-        pill.classList.remove("answered", "correct", "wrong");
-        pill.classList.add(ok ? "correct" : "wrong");
-      }
-
-      const correctOpt = $(`opt-${n}-${correct}`);
-      if (correctOpt) correctOpt.classList.add("correct-answer");
-      if (!ok && chosen) {
-        const wrongOpt = $(`opt-${n}-${chosen}`);
-        if (wrongOpt) wrongOpt.classList.add("wrong-selected");
-      }
+      if (pill) pill.classList.remove("answered", "correct", "wrong");
 
       const fb = $(`feedback-${n}`);
-      if (fb) {
-        fb.classList.remove("hidden");
-        fb.textContent = ok
-          ? `✓ Chính xác (${correct})`
-          : chosen
-            ? `✗ Bạn chọn (${chosen}) — Đáp án đúng: (${correct})`
-            : `✗ Chưa chọn — Đáp án đúng: (${correct})`;
+      if (mode === "score_only") {
+        if (pill) pill.classList.toggle("answered", Boolean(chosen));
+        if (fb) {
+          fb.textContent = "";
+          fb.classList.add("hidden");
+        }
+        continue;
+      }
+
+      if (qEl) qEl.classList.add(ok ? "is-correct" : "is-wrong");
+      if (pill) pill.classList.add(ok ? "correct" : "wrong");
+
+      if (mode === "right_wrong_only") {
+        if (chosen) {
+          const chosenOpt = $(`opt-${n}-${chosen}`);
+          if (chosenOpt) chosenOpt.classList.add(ok ? "chosen-correct" : "chosen-wrong");
+        }
+        if (fb) {
+          fb.classList.remove("hidden");
+          fb.textContent = ok
+            ? `✓ Đúng — Bạn chọn (${chosen})`
+            : chosen
+              ? `✗ Sai — Bạn chọn (${chosen})`
+              : "✗ Sai — Chưa chọn đáp án";
+        }
+      } else {
+        const correctOpt = $(`opt-${n}-${correct}`);
+        if (correctOpt) correctOpt.classList.add("correct-answer");
+        if (!ok && chosen) {
+          const wrongOpt = $(`opt-${n}-${chosen}`);
+          if (wrongOpt) wrongOpt.classList.add("wrong-selected");
+        }
+        if (fb) {
+          fb.classList.remove("hidden");
+          fb.textContent = ok
+            ? `✓ Chính xác (${correct})`
+            : chosen
+              ? `✗ Bạn chọn (${chosen}) — Đáp án đúng: (${correct})`
+              : `✗ Chưa chọn — Đáp án đúng: (${correct})`;
+        }
       }
     }
   }
@@ -989,7 +1011,13 @@ function doPost(e) {
         <span class="sub-score-chip">Part 4: ${st.part4.score} / 30</span>
       `;
       $("saveStatusText").textContent = st.part4.saveStatus || st.part3.saveStatus || "Đã tự động lưu bài làm.";
-      $("resultHintNote").textContent = "Kéo xuống để xem đáp án đúng của toàn bộ 69 câu (Part 3 & Part 4): câu đúng tô xanh, câu sai tô đỏ kèm đáp án đúng.";
+      const modeFull = EF && EF.getGradingMode ? EF.getGradingMode(test.id) : "show_answers";
+      $("resultHintNote").textContent =
+        modeFull === "score_only"
+          ? "Chế độ hiện tại chỉ hiển thị tổng điểm bài làm."
+          : modeFull === "right_wrong_only"
+            ? "Kéo xuống để xem câu Đúng/Sai của 69 câu (đáp án đúng đang được ẩn)."
+            : "Kéo xuống để xem đáp án đúng của toàn bộ 69 câu (Part 3 & Part 4): câu đúng tô xanh, câu sai tô đỏ kèm đáp án đúng.";
 
       addRetakeBtn(retakeWrap, "Làm lại cả đề này", "full", "btn-primary");
       addRetakeBtn(retakeWrap, "Chỉ làm lại Part 3", "part3", "btn-secondary");
@@ -1006,7 +1034,13 @@ function doPost(e) {
         <span class="sub-score-chip">Part 4 (30 câu): Đang mở để làm tiếp</span>
       `;
       $("saveStatusText").textContent = st.part3.saveStatus || "Đã tự động lưu Part 3.";
-      $("resultHintNote").textContent = "Đã mở đáp án chi tiết cho Part 3 (32–70). Part 4 (71–100) vẫn đang mở bên dưới để bạn làm tiếp.";
+      const modeP3 = EF && EF.getGradingMode ? EF.getGradingMode(test.id) : "show_answers";
+      $("resultHintNote").textContent =
+        modeP3 === "score_only"
+          ? "Đã lưu Part 3 (chế độ chỉ hiện tổng điểm). Part 4 (71–100) vẫn đang mở bên dưới."
+          : modeP3 === "right_wrong_only"
+            ? "Đã hiện Đúng/Sai cho Part 3 (đáp án đúng đang ẩn). Part 4 (71–100) vẫn đang mở bên dưới."
+            : "Đã mở đáp án chi tiết cho Part 3 (32–70). Part 4 (71–100) vẫn đang mở bên dưới để bạn làm tiếp.";
       addRetakeBtn(retakeWrap, "Làm lại Part 3", "part3", "btn-secondary");
     } else if (st.part4) {
       const wrong = P4_TOTAL - st.part4.score;
@@ -1021,6 +1055,12 @@ function doPost(e) {
       `;
       $("saveStatusText").textContent = st.part4.saveStatus || "Đã tự động lưu Part 4.";
       $("resultHintNote").textContent = "Đã mở đáp án chi tiết cho Part 4 (71–100). Part 3 (32–70) vẫn đang mở để bạn làm tiếp.";
+      const modeP4 = EF && EF.getGradingMode ? EF.getGradingMode(test.id) : "show_answers";
+      if (modeP4 === "score_only") {
+        $("resultHintNote").textContent = "Đã lưu Part 4 (chế độ chỉ hiện tổng điểm). Part 3 (32–70) vẫn đang mở bên dưới.";
+      } else if (modeP4 === "right_wrong_only") {
+        $("resultHintNote").textContent = "Đã hiện Đúng/Sai cho Part 4 (đáp án đúng đang ẩn). Part 3 (32–70) vẫn đang mở bên dưới.";
+      }
       addRetakeBtn(retakeWrap, "Làm lại Part 4", "part4", "btn-secondary");
     }
   }
@@ -1668,6 +1708,17 @@ function doPost(e) {
   });
 
   // ---------- Initialize ----------
+  if (EF && EF.onGradingModesUpdated) {
+    EF.onGradingModesUpdated(() => {
+      const t = testsById[currentTestId];
+      const st = submissionsByTest[currentTestId] || {};
+      if (t && (st.part3 || st.part4)) {
+        if (st.part3) applyPartAnswerKeyReview(t, "part3", st.part3.selectedAnswers || {});
+        if (st.part4) applyPartAnswerKeyReview(t, "part4", st.part4.selectedAnswers || {});
+        renderResultBanner();
+      }
+    });
+  }
   loadCachedUnlocked();
   loadStudentSession();
   renderTestSelector();

@@ -429,3 +429,69 @@
   font-weight: 600;
   color: #15803d;
 }
+
+/* ==========================================================================
+   Shared Grading Mode Fallback Styles (All 3 Modes)
+   ========================================================================== */
+
+.option-item.correct-answer {
+  border-color: #16a34a !important;
+  background: #dcfce7 !important;
+  color: #14532d !important;
+  font-weight: 700;
+}
+
+.option-item.wrong-selected {
+  border-color: #dc2626 !important;
+  background: #fee2e2 !important;
+  color: #7f1d1d !important;
+}
+
+.option-item.chosen-correct {
+  border-color: #16a34a;
+  background: #dcfce7;
+  color: #14532d;
+  font-weight: 700;
+}
+
+.option-item.chosen-wrong {
+  border-color: #dc2626;
+  background: #fee2e2;
+  color: #7f1d1d;
+}
+
+.question-card.is-correct {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+
+.question-card.is-wrong {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.q-pill.correct {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+
+.q-pill.wrong {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.q-feedback {
+  margin-top: 10px;
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.question-card.is-correct .q-feedback {
+  color: #15803d;
+}
+
+.question-card.is-wrong .q-feedback {
+  color: #b91c1c;
+}
