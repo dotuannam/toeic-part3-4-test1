@@ -1,21 +1,23 @@
-// Google Apps Script Web App v4.2 — Dùng chung cho toàn bộ hệ thống Mini Test TOEIC:
-//   - Xác thực passcode Admin hoàn toàn ở phía máy chủ (SHA-256 có salt hoặc Script Properties) — KHÔNG lưu passcode ở frontend.
-//   - Phân luồng dữ liệu theo từng tab (?sheet=...) + đồng bộ mở khóa đề & cấu hình Email thông báo qua tab "_AppConfig".
-//   - Tự động lưu cột Duration (Thời lượng làm bài) và gửi Email HTML chi tiết (họ tên, tổng điểm, đúng/sai từng câu, thời lượng).
+// Google Apps Script Web App v4.4 — Dùng chung cho toàn bộ hệ thống TOEIC Web Quiz & TOEIC PRACTICE HUB:
+//   - Phân quyền 2 cấp hoàn toàn ở phía máy chủ bằng SHA-256 có salt (KHÔNG lưu bất kỳ mật khẩu nào ở frontend):
+//       + Super Admin (TOEIC PRACTICE HUB): Mở khóa trang tổng hợp & có toàn quyền trên tất cả các trang con.
+//       + Page Admin: Mở khóa quản trị trên từng trang bài tập con.
+//   - Phân luồng dữ liệu theo từng tab (?sheet=...) + đồng bộ mở khóa đề, danh mục Hub & cấu hình Email qua tab "_AppConfig".
+//   - API tổng hợp "hubOverview", "setBatchEmailConfig", "saveHubCatalog" giúp TOEIC PRACTICE HUB tải/điều khiển toàn hệ thống tức thì.
+//   - Tự động lưu cột Duration (Thời lượng làm bài), Details (chi tiết đúng/sai từng câu) và gửi Email HTML chi tiết.
 //   - Sử dụng LockService chống xung đột dữ liệu khi cả lớp bấm Nộp bài cùng lúc.
-//
-// HƯỚNG DẪN CẬP NHẬT TRÊN GOOGLE SHEET (1 lần duy nhất cho toàn bộ các trang):
-// 1. Trên Google Sheet -> Tiện ích mở rộng (Extensions) -> Apps Script
-// 2. Dán đè toàn bộ nội dung file này vào Code.gs và bấm Lưu (Ctrl + S)
-// 3. Chọn Triển khai (Deploy) -> Quản lý tệp triển khai (Manage deployments)
-// 4. Bấm biểu tượng Chỉnh sửa (cây bút) -> Phiên bản (Version): chọn "Phiên bản mới" (New version) -> bấm Triển khai (Deploy)
-// 5. Nếu Google hỏi cấp quyền gửi Email (MailApp), bấm Xem lại quyền (Review permissions) -> Cho phép (Allow).
 
+const BACKEND_VERSION = "4.4";
 const DEFAULT_SHEET_NAME = "650_Mini test Part 7 Đơn_ 29Qs";
 const CONFIG_SHEET_NAME = "_AppConfig";
 const EMAIL_CFG_PREFIX = "email_notify_cfg::";
+const HUB_CATALOG_CFG_KEY = "toeic_hub_custom_catalog_v1";
+
 const PASSCODE_SALT = "toeic-admin-v4:";
 const DEFAULT_PASSCODE_SHA256 = "b82fa24a24dd2ee388a17b259f398bffb9e5c3ce62923c0512e0df2d077d4bc7";
+
+const SUPER_PASSCODE_SALT = "toeic-super-v4:";
+const SUPER_ADMIN_PASSCODE_SHA256 = "214715f273f4f9bb144aa93c6f44cfe9e2b8fc9b97f550d9a8c732b1e09ac71d";
 
 function jsonResponse(payload) {
   return ContentService
@@ -36,14 +38,30 @@ function sha256Hex(input) {
   return hex;
 }
 
+function isSuperAdminPasscode(candidate) {
+  const val = String(candidate || "").trim();
+  if (!val) return false;
+  const customSuper = PropertiesService.getScriptProperties().getProperty("SUPER_ADMIN_PASSCODE");
+  if (customSuper) {
+    return val === String(customSuper).trim();
+  }
+  return sha256Hex(SUPER_PASSCODE_SALT + val) === SUPER_ADMIN_PASSCODE_SHA256;
+}
+
 function isValidAdminPasscode(candidate) {
   const val = String(candidate || "").trim();
   if (!val) return false;
+  if (isSuperAdminPasscode(val)) return true;
   const customProp = PropertiesService.getScriptProperties().getProperty("ADMIN_PASSCODE");
   if (customProp) {
     return val === String(customProp).trim();
   }
   return sha256Hex(PASSCODE_SALT + val) === DEFAULT_PASSCODE_SHA256;
+}
+
+function isProtectedConfigKey_(key) {
+  const k = String(key || "");
+  return k.indexOf(EMAIL_CFG_PREFIX) === 0 || k === HUB_CATALOG_CFG_KEY;
 }
 
 function escapeHtmlServer_(str) {
@@ -67,7 +85,58 @@ function formatDurationVn_(sec) {
   return parts.join(" ");
 }
 
-function getOrCreateSheet(sheetName, hasTestCol, hasDurationCol) {
+function encodeQuestionDetails_(details) {
+  if (!Array.isArray(details) || details.length === 0) return "";
+  const compact = [];
+  for (let i = 0; i < details.length; i++) {
+    const it = details[i];
+    if (!it || typeof it !== "object") continue;
+    const qNum = Number(it.q);
+    if (!Number.isFinite(qNum) || qNum <= 0) continue;
+    const chosen = it.chosen ? String(it.chosen).trim().toUpperCase() : "";
+    const correct = it.correct ? String(it.correct).trim().toUpperCase() : "";
+    const ok = it.isCorrect ? 1 : 0;
+    compact.push([Math.round(qNum), chosen, correct, ok]);
+  }
+  return compact.length ? JSON.stringify(compact) : "";
+}
+
+function parseQuestionDetailsCell_(raw) {
+  if (!raw) return null;
+  let parsed = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || (trimmed[0] !== "[" && trimmed[0] !== "{")) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      return null;
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return null;
+  const out = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const entry = parsed[i];
+    if (Array.isArray(entry)) {
+      const qNum = Number(entry[0]);
+      if (!Number.isFinite(qNum) || qNum <= 0) continue;
+      const chosen = entry[1] ? String(entry[1]).trim().toUpperCase() : "";
+      const correct = entry[2] ? String(entry[2]).trim().toUpperCase() : "";
+      const ok = Number(entry[3]) === 1 ? 1 : 0;
+      out.push([Math.round(qNum), chosen, correct, ok]);
+    } else if (entry && typeof entry === "object") {
+      const qNum = Number(entry.q);
+      if (!Number.isFinite(qNum) || qNum <= 0) continue;
+      const chosen = entry.chosen ? String(entry.chosen).trim().toUpperCase() : "";
+      const correct = entry.correct ? String(entry.correct).trim().toUpperCase() : "";
+      const ok = entry.isCorrect ? 1 : 0;
+      out.push([Math.round(qNum), chosen, correct, ok]);
+    }
+  }
+  return out.length ? out : null;
+}
+
+function getOrCreateSheet(sheetName, hasTestCol, hasDurationCol, hasDetailsCol) {
   const targetName = String(sheetName || DEFAULT_SHEET_NAME).trim() || DEFAULT_SHEET_NAME;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(targetName);
@@ -78,13 +147,14 @@ function getOrCreateSheet(sheetName, hasTestCol, hasDurationCol) {
     const header = ["ID", "Timestamp", "Name", "Score", "Total", "Percentage"];
     if (hasTestCol) header.push("Test");
     if (hasDurationCol) header.push("Duration");
+    if (hasDetailsCol) header.push("Details");
     sheet.appendRow(header);
   }
   return sheet;
 }
 
 function getSheetColumnMap(sheet) {
-  const map = { id: 0, timestamp: 1, name: 2, score: 3, total: 4, percentage: 5, test: -1, duration: -1, maxCol: 6 };
+  const map = { id: 0, timestamp: 1, name: 2, score: 3, total: 4, percentage: 5, test: -1, duration: -1, details: -1, maxCol: 6 };
   if (!sheet || sheet.getLastRow() === 0) return map;
   const lastCol = Math.max(1, sheet.getLastColumn());
   const headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
@@ -99,8 +169,44 @@ function getSheetColumnMap(sheet) {
     else if (h === "percentage") map.percentage = c;
     else if (h === "test") map.test = c;
     else if (h === "duration" || h === "thời lượng" || h === "thoi luong") map.duration = c;
+    else if (h === "details" || h === "questiondetails" || h === "chi tiết câu" || h === "chi tiet cau") map.details = c;
   }
   return map;
+}
+
+function readSheetResults_(sheet) {
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  const colMap = getSheetColumnMap(sheet);
+  const rows = sheet.getDataRange().getValues();
+  const sheetTitle = sheet.getName();
+  const results = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    const nameVal = r[colMap.name];
+    if (!nameVal) continue;
+    const item = {
+      id: String(r[colMap.id] || ""),
+      timestamp: normalizeTimestamp(r[colMap.timestamp]),
+      name: String(nameVal),
+      score: Number(r[colMap.score] || 0),
+      total: Number(r[colMap.total] || 0),
+      percentage: Number(r[colMap.percentage] || 0),
+      sheet: sheetTitle,
+      source: "Cloud"
+    };
+    if (colMap.test !== -1 && r[colMap.test]) {
+      item.testTitle = String(r[colMap.test]);
+    }
+    if (colMap.duration !== -1 && r[colMap.duration]) {
+      item.durationFormatted = String(r[colMap.duration]);
+    }
+    if (colMap.details !== -1 && r[colMap.details]) {
+      const parsedDetails = parseQuestionDetailsCell_(r[colMap.details]);
+      if (parsedDetails) item.qd = parsedDetails;
+    }
+    results.push(item);
+  }
+  return results.reverse();
 }
 
 function ensureColumn_(sheet, headerName) {
@@ -109,7 +215,11 @@ function ensureColumn_(sheet, headerName) {
   const targetLower = headerName.toLowerCase();
   for (let c = 0; c < headers.length; c++) {
     const h = String(headers[c] || "").trim().toLowerCase();
-    if (h === targetLower || (targetLower === "duration" && (h === "thời lượng" || h === "thoi luong"))) {
+    if (
+      h === targetLower ||
+      (targetLower === "duration" && (h === "thời lượng" || h === "thoi luong")) ||
+      (targetLower === "details" && (h === "questiondetails" || h === "chi tiết câu" || h === "chi tiet cau"))
+    ) {
       return c;
     }
   }
@@ -126,6 +236,22 @@ function getConfigSheet() {
     sheet.appendRow(["Key", "Value", "UpdatedAt"]);
   }
   return sheet;
+}
+
+function readAllConfigMap_() {
+  const sheet = getConfigSheet();
+  const rows = sheet.getDataRange().getValues();
+  const out = {};
+  for (let i = 1; i < rows.length; i++) {
+    const k = String(rows[i][0] || "");
+    if (!k) continue;
+    try {
+      out[k] = JSON.parse(rows[i][1]);
+    } catch (err) {
+      out[k] = rows[i][1];
+    }
+  }
+  return out;
 }
 
 function readConfigValue(key) {
@@ -176,18 +302,108 @@ function getDefaultAdminEmail_() {
   return "";
 }
 
-function resolveEmailConfig_(sheetName) {
+function resolveEmailConfigFromMap_(sheetName, cfgMap, ownerEmailOverride) {
   const key = EMAIL_CFG_PREFIX + sheetName;
-  const saved = readConfigValue(key);
-  const enabled = (saved && typeof saved.enabled === "boolean") ? saved.enabled : true; // Mặc định BẬT
+  const saved = cfgMap ? cfgMap[key] : readConfigValue(key);
+  const enabled = (saved && typeof saved.enabled === "boolean") ? saved.enabled : true;
   const recipient = (saved && typeof saved.recipient === "string") ? saved.recipient.trim() : "";
-  const ownerEmail = getDefaultAdminEmail_();
+  const ownerEmail = ownerEmailOverride !== undefined ? ownerEmailOverride : getDefaultAdminEmail_();
   const effectiveRecipient = recipient || ownerEmail;
   return {
     enabled: enabled,
     recipient: recipient,
     ownerEmail: ownerEmail,
     effectiveRecipient: effectiveRecipient
+  };
+}
+
+function resolveEmailConfig_(sheetName) {
+  return resolveEmailConfigFromMap_(sheetName, null, undefined);
+}
+
+function buildHubOverviewPayload_(appsInput) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cfgMap = readAllConfigMap_();
+  const ownerEmail = getDefaultAdminEmail_();
+  const customCatalog = Array.isArray(cfgMap[HUB_CATALOG_CFG_KEY]) ? cfgMap[HUB_CATALOG_CFG_KEY] : [];
+
+  const requestedSheets = {};
+  const requestedConfigKeys = {};
+  const list = Array.isArray(appsInput) ? appsInput : [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i] || {};
+    if (a.sheet) requestedSheets[String(a.sheet).trim()] = true;
+    if (a.configKey) requestedConfigKeys[String(a.configKey).trim()] = true;
+  }
+  for (let j = 0; j < customCatalog.length; j++) {
+    const c = customCatalog[j] || {};
+    if (c.sheetName) requestedSheets[String(c.sheetName).trim()] = true;
+    if (c.configKey) requestedConfigKeys[String(c.configKey).trim()] = true;
+  }
+
+  const allSheets = ss.getSheets();
+  const sheetMetaByName = {};
+  for (let s = 0; s < allSheets.length; s++) {
+    const sh = allSheets[s];
+    const nm = sh.getName();
+    if (nm === CONFIG_SHEET_NAME) continue;
+    sheetMetaByName[nm] = {
+      sheetId: sh.getSheetId(),
+      rowCount: Math.max(0, sh.getLastRow() - 1),
+      sheetRef: sh
+    };
+  }
+
+  const sheetsData = {};
+  const sheetNamesToRead = Object.keys(requestedSheets);
+  if (sheetNamesToRead.length === 0) {
+    for (const nm in sheetMetaByName) {
+      if (nm !== "Results") sheetNamesToRead.push(nm);
+    }
+  }
+
+  for (let k = 0; k < sheetNamesToRead.length; k++) {
+    const sName = sheetNamesToRead[k];
+    if (!sName || sName === CONFIG_SHEET_NAME) continue;
+    const meta = sheetMetaByName[sName];
+    const results = meta ? readSheetResults_(meta.sheetRef) : [];
+    sheetsData[sName] = {
+      exists: Boolean(meta),
+      sheetId: meta ? meta.sheetId : null,
+      emailConfig: resolveEmailConfigFromMap_(sName, cfgMap, ownerEmail),
+      results: results
+    };
+  }
+
+  const unlockedConfigs = {};
+  for (const ck in requestedConfigKeys) {
+    if (!ck || isProtectedConfigKey_(ck)) continue;
+    unlockedConfigs[ck] = Array.isArray(cfgMap[ck]) ? cfgMap[ck] : null;
+  }
+
+  const availableTabs = [];
+  for (const tabName in sheetMetaByName) {
+    availableTabs.push({
+      title: tabName,
+      sheetId: sheetMetaByName[tabName].sheetId,
+      rowCount: sheetMetaByName[tabName].rowCount
+    });
+  }
+
+  return {
+    status: "ok",
+    version: BACKEND_VERSION,
+    superAdmin: true,
+    multiTab: true,
+    configSupported: true,
+    emailNotifySupported: true,
+    questionStatsSupported: true,
+    ownerEmail: ownerEmail,
+    spreadsheetId: ss.getId(),
+    customCatalog: customCatalog,
+    unlockedConfigs: unlockedConfigs,
+    sheetsData: sheetsData,
+    availableTabs: availableTabs
   };
 }
 
@@ -315,15 +531,32 @@ function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : "";
   if (action === "getConfig") {
     const key = (e && e.parameter && e.parameter.key) ? String(e.parameter.key) : "";
-    if (key.indexOf(EMAIL_CFG_PREFIX) === 0) {
+    if (isProtectedConfigKey_(key)) {
       return jsonResponse({ status: "unauthorized", message: "Protected config key" });
     }
     const val = readConfigValue(key);
-    return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, key: key, value: val });
+    return jsonResponse({
+      status: "ok",
+      version: BACKEND_VERSION,
+      multiTab: true,
+      configSupported: true,
+      emailNotifySupported: true,
+      questionStatsSupported: true,
+      key: key,
+      value: val
+    });
   }
 
   const providedPass = (e && e.parameter && e.parameter.passcode) ? e.parameter.passcode : "";
-  if (!isValidAdminPasscode(providedPass)) {
+  if (action === "hubOverview") {
+    if (!isSuperAdminPasscode(providedPass)) {
+      return jsonResponse({ status: "unauthorized", message: "Super Admin passcode required" });
+    }
+    return jsonResponse(buildHubOverviewPayload_([]));
+  }
+
+  const requireSuper = (e && e.parameter && e.parameter.requireSuper === "1");
+  if (requireSuper ? !isSuperAdminPasscode(providedPass) : !isValidAdminPasscode(providedPass)) {
     return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
   }
 
@@ -333,41 +566,19 @@ function doGet(e) {
   }
 
   const sheet = getOrCreateSheet(requestedSheet, false, false);
-  const colMap = getSheetColumnMap(sheet);
-  const rows = sheet.getDataRange().getValues();
-  const results = [];
-
-  for (let i = 1; i < rows.length; i++) {
-    const r = rows[i];
-    const nameVal = r[colMap.name];
-    if (!nameVal) continue;
-    const item = {
-      id: String(r[colMap.id] || ""),
-      timestamp: normalizeTimestamp(r[colMap.timestamp]),
-      name: String(nameVal),
-      score: Number(r[colMap.score] || 0),
-      total: Number(r[colMap.total] || 0),
-      percentage: Number(r[colMap.percentage] || 0),
-      sheet: sheet.getName(),
-      source: "Cloud"
-    };
-    if (colMap.test !== -1 && r[colMap.test]) {
-      item.testTitle = String(r[colMap.test]);
-    }
-    if (colMap.duration !== -1 && r[colMap.duration]) {
-      item.durationFormatted = String(r[colMap.duration]);
-    }
-    results.push(item);
-  }
+  const results = readSheetResults_(sheet);
 
   return jsonResponse({
     status: "ok",
+    version: BACKEND_VERSION,
+    superAdmin: isSuperAdminPasscode(providedPass),
     multiTab: true,
     configSupported: true,
     emailNotifySupported: true,
+    questionStatsSupported: true,
     emailConfig: resolveEmailConfig_(sheet.getName()),
     sheet: sheet.getName(),
-    results: results.reverse()
+    results: results
   });
 }
 
@@ -378,15 +589,81 @@ function doPost(e) {
     const data = JSON.parse(e.postData.contents);
     const targetSheet = String(data.sheet || (e && e.parameter && e.parameter.sheet) || DEFAULT_SHEET_NAME).trim() || DEFAULT_SHEET_NAME;
 
+    if (data.action === "hubOverview") {
+      if (!isSuperAdminPasscode(data.passcode)) {
+        return jsonResponse({ status: "unauthorized", message: "Super Admin passcode required" });
+      }
+      return jsonResponse(buildHubOverviewPayload_(data.apps));
+    }
+
+    if (data.action === "saveHubCatalog") {
+      if (!isSuperAdminPasscode(data.passcode)) {
+        return jsonResponse({ status: "unauthorized", message: "Super Admin passcode required" });
+      }
+      const catalogList = Array.isArray(data.catalog) ? data.catalog : [];
+      writeConfigValue(HUB_CATALOG_CFG_KEY, catalogList);
+      return jsonResponse({
+        status: "ok",
+        version: BACKEND_VERSION,
+        superAdmin: true,
+        customCatalog: catalogList
+      });
+    }
+
+    if (data.action === "setBatchEmailConfig") {
+      if (!isSuperAdminPasscode(data.passcode)) {
+        return jsonResponse({ status: "unauthorized", message: "Super Admin passcode required" });
+      }
+      const recipientStr = String(data.recipient || "").trim();
+      if (recipientStr && recipientStr.indexOf("@") === -1) {
+        return jsonResponse({ status: "error", message: "Địa chỉ email không hợp lệ." });
+      }
+      const sheetsList = Array.isArray(data.sheets) ? data.sheets : [];
+      const updated = {};
+      for (let i = 0; i < sheetsList.length; i++) {
+        const sName = String(sheetsList[i] || "").trim();
+        if (!sName || sName === CONFIG_SHEET_NAME) continue;
+        const prev = readConfigValue(EMAIL_CFG_PREFIX + sName);
+        const nextRecipient = data.keepExistingRecipient
+          ? ((prev && typeof prev.recipient === "string") ? prev.recipient : "")
+          : recipientStr;
+        writeConfigValue(EMAIL_CFG_PREFIX + sName, {
+          enabled: Boolean(data.enabled),
+          recipient: nextRecipient
+        });
+        updated[sName] = resolveEmailConfig_(sName);
+      }
+      return jsonResponse({
+        status: "ok",
+        version: BACKEND_VERSION,
+        superAdmin: true,
+        emailNotifySupported: true,
+        updatedConfigs: updated
+      });
+    }
+
     if (data.action === "setConfig") {
       if (!isValidAdminPasscode(data.passcode)) {
         return jsonResponse({ status: "unauthorized", message: "Invalid passcode" });
       }
-      if (String(data.key || "").indexOf(EMAIL_CFG_PREFIX) === 0) {
+      const cfgKey = String(data.key || "");
+      if (cfgKey.indexOf(EMAIL_CFG_PREFIX) === 0) {
         return jsonResponse({ status: "error", message: "Use setEmailConfig" });
       }
-      writeConfigValue(data.key, data.value);
-      return jsonResponse({ status: "ok", multiTab: true, configSupported: true, emailNotifySupported: true, key: data.key, value: data.value });
+      if (cfgKey === HUB_CATALOG_CFG_KEY && !isSuperAdminPasscode(data.passcode)) {
+        return jsonResponse({ status: "unauthorized", message: "Super Admin passcode required" });
+      }
+      writeConfigValue(cfgKey, data.value);
+      return jsonResponse({
+        status: "ok",
+        version: BACKEND_VERSION,
+        multiTab: true,
+        configSupported: true,
+        emailNotifySupported: true,
+        questionStatsSupported: true,
+        key: cfgKey,
+        value: data.value
+      });
     }
 
     if (data.action === "setEmailConfig") {
@@ -403,9 +680,11 @@ function doPost(e) {
       });
       return jsonResponse({
         status: "ok",
+        version: BACKEND_VERSION,
         multiTab: true,
         configSupported: true,
         emailNotifySupported: true,
+        questionStatsSupported: true,
         emailConfig: resolveEmailConfig_(targetSheet)
       });
     }
@@ -424,7 +703,7 @@ function doPost(e) {
         subject: "[TOEIC] Email kiểm tra thông báo nộp bài — " + targetSheet,
         body: "Hệ thống thông báo bài nộp TOEIC cho tab \"" + targetSheet + "\" đã được kết nối thành công.\nNgười nhận: " + dest
       });
-      return jsonResponse({ status: "ok", sentTo: dest, emailNotifySupported: true });
+      return jsonResponse({ status: "ok", version: BACKEND_VERSION, sentTo: dest, emailNotifySupported: true, questionStatsSupported: true });
     }
 
     if (targetSheet === CONFIG_SHEET_NAME) {
@@ -433,9 +712,12 @@ function doPost(e) {
 
     const wantsTestCol = Boolean(data.testTitle);
     const hasDuration = Boolean(data.durationFormatted || Number(data.durationSeconds || 0) > 0);
-    const sheet = getOrCreateSheet(targetSheet, wantsTestCol, hasDuration);
+    const encodedDetails = encodeQuestionDetails_(data.questionDetails);
+    const hasDetails = Boolean(encodedDetails);
+    const sheet = getOrCreateSheet(targetSheet, wantsTestCol, hasDuration, hasDetails);
     if (wantsTestCol) ensureColumn_(sheet, "Test");
     if (hasDuration) ensureColumn_(sheet, "Duration");
+    if (hasDetails) ensureColumn_(sheet, "Details");
 
     const colMap = getSheetColumnMap(sheet);
     const rowArr = [];
@@ -450,6 +732,9 @@ function doPost(e) {
     if (colMap.test !== -1) rowArr[colMap.test] = data.testTitle || "Test 1";
     if (colMap.duration !== -1) {
       rowArr[colMap.duration] = String(data.durationFormatted || formatDurationVn_(data.durationSeconds));
+    }
+    if (colMap.details !== -1 && encodedDetails) {
+      rowArr[colMap.details] = encodedDetails;
     }
 
     sheet.appendRow(rowArr);
@@ -474,9 +759,11 @@ function doPost(e) {
 
     return jsonResponse({
       status: "ok",
+      version: BACKEND_VERSION,
       multiTab: true,
       configSupported: true,
       emailNotifySupported: true,
+      questionStatsSupported: true,
       emailSent: emailSent,
       emailError: emailError,
       sheet: sheet.getName()
